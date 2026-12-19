@@ -34,7 +34,7 @@ class DSU {
 
 const wireProps = (w) => ({ ...DEFAULT_WIRE, ...(w.props || {}) });
 export const wireR = (w) => { const p = wireProps(w); return Math.max(1e-4, RHO_CU * Number(p.length) / Number(p.size)); };
-export const wireIz = (w) => (WIRE_IZ[wireProps(w).size] || [Infinity])[0];
+export const wireIz = (w) => WIRE_IZ[wireProps(w).size] ?? Infinity;
 
 // ---------- บัสบาร์ L ในตู้ (ต่ออัตโนมัติตามตำแหน่งในช่อง) ----------
 // เมน (main_breaker / rcd_main) ในช่องเมน: L ออก → บัสบาร์ · ลูกย่อยแบบเสียบในช่องลูกย่อย: บัสบาร์ → L เข้า

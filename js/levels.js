@@ -272,7 +272,7 @@ const CHECKS = {
       item('บาร์ N ได้ไฟผ่านเมน (สับเมนลงแล้วบาร์ N ถูกตัด)', r.terminals[key(cu.id, 'N1')] === 'N' && off.terminals[key(cu.id, 'N1')] !== 'N', 'เดินสาย N จากขั้ว N ออกของเมนเข้าบาร์ N'),
       item('จุดต่อ N-G 1 จุด อยู่ก่อน RCD (TN-C-S)', r.notes.some((n) => n.includes('N-G')), 'ต่อสายจากขั้ว N เข้าของเมนไปบาร์ G เพียง 1 จุด'),
       item('บาร์ G ต่อลงหลักดิน', isConnected(doc, key(cu.id, 'G1'), key(rod.id, 'E')), 'เดินสาย G จากบาร์ G ไปหลักดิน'),
-      item(`สายเมนรับกระแสได้ไม่น้อยกว่าพิกัดเมน ${mb.props.rating} A (Iz ≥ In)`, feeders.length >= 2 && minIz >= Number(mb.props.rating), 'สาย 10 mm² (Iz ≈ 46 A) ใช้กับเมน 40 A ได้'),
+      item(`สายเมนรับกระแสได้ไม่น้อยกว่าพิกัดเมน ${mb.props.rating} A (Iz ≥ In)`, feeders.length >= 2 && minIz >= Number(mb.props.rating), 'สาย 10 mm² (Iz ≈ 50 A) ใช้กับเมน 40 A ได้'),
       item('ไม่มีลัดวงจรหรือเบรกเกอร์ทริป และเมนมีไฟ', !r.events.length && r.terminals[key(mb.id, 'L_in')] === 'L'),
     ];
   },
@@ -294,7 +294,7 @@ const CHECKS = {
       item('สวิตช์บันได S2A / S2B เปิด-ปิดหลอด H2 ได้จากทั้ง 2 จุด', on(11) !== on(21) && on(11) !== on(12) && on(11) === on(22), 'COM ตัวหนึ่งรับไฟ L, COM อีกตัวไปหลอด, T1–T1 และ T2–T2 ต่อถึงกัน (Traveler)'),
       item('สวิตช์ตัดสาย L: ปิดสวิตช์แล้วขั้วหลอดไม่มีไฟค้าง', a.comps[h1.id].on && touchV(b, h1, 'L') < 50 && touchV(b, h1, 'N') < 50 && (!r2off || (touchV(r2off, h2, 'L') < 50 && touchV(r2off, h2, 'N') < 50)), 'ให้สวิตช์อยู่บนสาย L (สายจาก MCB) ไม่ใช่สาย N'),
       item('หลอดรับไฟผ่านลูกย่อย MCB (สับ MCB ลงแล้วหลอดดับ)', !cbOff.comps[h1.id].on && !cbOff.comps[h2.id].on && a.comps[h1.id].on),
-      item('วงจรแสงสว่างผ่าน Ib ≤ In ≤ Iz', a.comps[cb.id]?.check?.ok === true, 'สาย 1.5 mm² (Iz ≈ 14 A) ใช้กับ MCB 10 A ได้'),
+      item('วงจรแสงสว่างผ่าน Ib ≤ In ≤ Iz', a.comps[cb.id]?.check?.ok === true, 'สาย 1.5 mm² (Iz ≈ 15 A) ใช้กับ MCB 10 A ได้'),
       item('ไม่มีลัดวงจรไม่ว่าจะโยกสวิตช์อย่างไร', a.comps[h1.id].on && !anyEvent),
     ];
   },
@@ -315,7 +315,7 @@ const CHECKS = {
       item('ทดสอบไฟรั่ว 35 mA ที่เต้ารับทุกตัว → RCBO ตัด', leakTrip, 'ไฟรั่วต้องมีทางลงดินผ่านสาย G'),
       item('เสียบเครื่อง 1500 W แล้ว RCBO ไม่ตัดเอง (N กลับผ่าน RCBO)', powered && noNuisance, 'สาย N ของเต้ารับต้องต่อจาก N ออกของ RCBO ไม่ใช่จากบาร์ N ตรง'),
       item('ลัดวงจรที่เต้ารับ → RCBO ตัดทันที', shortTrip),
-      item('วงจรเต้ารับผ่าน Ib ≤ In ≤ Iz', r.comps[rb.id]?.check?.ok === true, 'สาย 2.5 mm² (Iz ≈ 20 A) ใช้กับ RCBO 16 A ได้'),
+      item('วงจรเต้ารับผ่าน Ib ≤ In ≤ Iz', r.comps[rb.id]?.check?.ok === true, 'สาย 2.5 mm² (Iz ≈ 21 A) ใช้กับ RCBO 16 A ได้'),
     ];
   },
   lv4(doc) {

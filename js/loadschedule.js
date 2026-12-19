@@ -86,7 +86,7 @@ const METERS = [['5(15)A', 15], ['15(45)A', 45], ['30(100)A', 100]];
 
 export function designRows() {
   return DESIGN_CIRCUITS.map((c) => {
-    const VA = c.W / c.PF, Ib = VA / V_NOMINAL, Iz = WIRE_IZ[c.size][0];
+    const VA = c.W / c.PF, Ib = VA / V_NOMINAL, Iz = WIRE_IZ[c.size];
     const vd = (2 * Ib * RHO_CU * c.len / c.size) / V_NOMINAL * 100;
     return { ...c, VA, Ib, Iz, vd, ok: Ib <= c.In && c.In <= Iz };
   });

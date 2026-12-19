@@ -134,7 +134,7 @@ function wirePanel(el, store, w, sim, act) {
     <div class="kv"><span>แรงดันตกในสายเส้นนี้</span><b>${(st.Vd || 0).toFixed(2)} V</b></div>
     <div class="kv"><span>ใช้ไปของพิกัด Iz</span><b class="${st.heat === 'hot' ? 'bad-txt' : st.heat === 'warm' ? 'warn-txt2' : ''}">${((st.ratio || 0) * 100).toFixed(0)} %</b></div>
     <div class="kv"><span>อุณหภูมิสายโดยประมาณ</span><b class="${st.heat === 'hot' ? 'bad-txt' : ''}">${(st.temp || 40).toFixed(0)} °C</b></div>
-    <div class="note">Iz โดยประมาณ ≈ ${iz ? `${iz[0]}–${iz[1]} A` : '-'} <span class="star" title="${esc(IZ_NOTE)}">*</span> · ฉนวน PVC ทนได้ 70°C</div>
+    <div class="note">Iz ≈ ${iz ? `${iz} A (ตาราง 5-20 กลุ่ม 2)` : '-'} <span class="star" title="${esc(IZ_NOTE)}">*</span> · ฉนวน PVC ทนได้ 70°C</div>
     <div class="note small-note">* ${esc(IZ_NOTE)}</div>
     <div class="btn-row foot"><button data-act="delete" class="btn danger-outline">ลบสาย (Delete)</button></div>`;
   el.querySelectorAll('[data-w]').forEach((inp) => inp.addEventListener('change', () => {

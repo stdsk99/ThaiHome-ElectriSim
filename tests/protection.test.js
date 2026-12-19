@@ -55,7 +55,7 @@ test('บ้านต่อถูกต้อง: โหลดทำงาน �
   assert.ok(r.notes.some((n) => n.includes('N-G')), 'ต้องมีข้อความยืนยันจุดต่อ N-G ถูกต้อง');
   assert.ok(!r.warnings.some((w) => w.includes('N-G')));
   assert.equal(r.comps[cb].check.ok, true);
-  assert.equal(r.comps[cb].check.Iz, 20);
+  assert.equal(r.comps[cb].check.Iz, 21); // สาย 2.5 mm² ตาราง 5-20 กลุ่ม 2;
 });
 
 test('Thermal Trip: ใช้ไฟ 2.6 เท่าของพิกัด → ลูกย่อยทริปจากความร้อน (ไม่ใช่ Magnetic)', () => {
@@ -86,7 +86,7 @@ test('Ib ≤ In ≤ Iz: เบรกเกอร์ 32A กับสาย 1.5 m
   const { c, cb, wl } = house({ mcb: { rating: 32 }, load: { W: 4500 }, branch: { size: 1.5 } });
   const r = solve(c);
   assert.equal(r.comps[cb].check.ok, false);
-  assert.equal(r.comps[cb].check.Iz, 14);
+  assert.equal(r.comps[cb].check.Iz, 15); // สาย 1.5 mm² ตาราง 5-20 กลุ่ม 2;
   assert.ok(r.warnings.some((w) => w.includes('ไม่ผ่าน Ib ≤ In ≤ Iz')));
   assert.equal(r.wires[wl].heat, 'hot');
   assert.ok(r.wires[wl].temp > 70);
@@ -200,4 +200,9 @@ test('แคลมป์มิเตอร์: กระแสสาย L = ก�
   assert.ok(Math.abs(r.wires[wl].I - r.wires[wN].I) < 1e-6);
   assert.ok(r.wires[wl].I > 9.5);
   assert.equal(r.wires[wG].I, 0);
+});
+
+test('ค่า Iz ตามตาราง 5-20 กลุ่ม 2 (วสท. 2556): 15, 21, 28, 36, 50, 66 A', async () => {
+  const { WIRE_IZ } = await import('../js/catalog.js');
+  assert.deepEqual(WIRE_IZ, { 1.5: 15, 2.5: 21, 4: 28, 6: 36, 10: 50, 16: 66 });
 });
