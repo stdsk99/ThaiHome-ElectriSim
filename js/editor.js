@@ -123,7 +123,7 @@ export class Editor {
       st.record();
       const c = st.addComp(this.place.type, x, y, this.place.rot, this.place.props);
       const def = DEFS[c.type];
-      if (def.din) this.reportSeat(st.seatDin(c));
+      if (def.din) this.reportSeat(st.lastSeat);
       st.selection = { kind: 'comp', id: c.id };
       if (!e.shiftKey) this.cancel();
       this.hooks.changed();
@@ -244,7 +244,8 @@ export class Editor {
 
   reportSeat(r) {
     if (r?.full) this.hooks.status('ตู้นี้ไม่มีช่องว่างพอสำหรับอุปกรณ์นี้ — เพิ่มจำนวนช่องตู้ หรือย้ายอุปกรณ์อื่นออกก่อน', 'warn');
-    else if (r?.seated) this.hooks.status('ติดตั้งบนราง DIN ในตู้แล้ว');
+    else if (r?.notAllowed) this.hooks.status('ช่องในตู้ติดตั้งได้เฉพาะเบรกเกอร์ (เมนหรือลูกย่อย) — วาง SPD และมิเตอร์ DIN ไว้นอกตู้', 'warn');
+    else if (r?.seated) this.hooks.status(r.zone === 'main' ? 'ติดตั้งในช่องเมนแล้ว' : 'ติดตั้งในช่องลูกย่อยแล้ว');
   }
 }
 

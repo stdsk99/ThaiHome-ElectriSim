@@ -1,5 +1,5 @@
 // model.js — ข้อมูลแบบงานบนกระดาน (อุปกรณ์ + สายไฟ) และระบบ Undo/Redo
-import { DEFS, PALETTE, defaultProps, defaultState, CU_RAIL, MOD, cuWidth, GRID } from './catalog.js';
+import { DEFS, PALETTE, defaultProps, defaultState, CU, CU_ALLOWED, MOD, cuWidth, cuHeight, cuSlots, cuSlotX, cuZone, GRID } from './catalog.js';
 
 export const DOC_VERSION = 1;
 
@@ -73,7 +73,7 @@ export class Store {
       props: { ...defaultProps(type), ...preset }, state: defaultState(type),
     };
     this.doc.comps.push(c);
-    if (def.din) this.seatDin(c);
+    this.lastSeat = def.din ? this.seatDin(c) : null; // ผลการติดตั้งในตู้ (ให้หน้าจอแจ้งผู้ใช้)
     return c;
   }
 
@@ -109,48 +109,78 @@ export class Store {
   }
 
   // ---------- ราง DIN ในตู้ Consumer Unit ----------
-  // ถ้าอุปกรณ์ราง DIN ถูกวางในแถบรางของตู้ จะดูดเข้าช่องว่างที่ใกล้ที่สุด
+  // เลขช่องรวม: 0–1 = ช่องเมน, 2.. = ช่องลูกย่อย · ติดตั้งในช่องได้เฉพาะเบรกเกอร์
+  // วางผิดโซน (เช่น ลูกย่อยในช่องเมน) วางได้ แต่ layoutWarnings() จะเตือน
   seatDin(c) {
     const def = DEFS[c.type];
     delete c.parent; delete c.slot;
     for (const cu of this.doc.comps.filter((k) => k.type === 'consumer_unit')) {
-      const slots = Number(cu.props.slots);
-      const x0 = cu.x + CU_RAIL.x0;
-      if (c.y < cu.y + CU_RAIL.top - 20 || c.y > cu.y + CU_RAIL.bottom + 20) continue;
-      if (c.x < x0 - MOD || c.x > x0 + slots * MOD + MOD) continue;
-      const want = Math.round((c.x - x0) / MOD - def.din / 2 - 0.01); // จุดกึ่งกลางระหว่างช่องให้เลือกช่องซ้าย
+      const cap = cuSlots(cu.props.slots) + CU.mainMods;
+      if (c.y < cu.y + CU.top - 20 || c.y > cu.y + CU.bottom + 20) continue;
+      if (c.x < cu.x + CU.mainX0 - MOD || c.x > cu.x + cuSlotX(cap - 1) + 2 * MOD) continue;
+      if (!CU_ALLOWED[c.type]) { c.y = snap(cu.y + cuHeight(cu.props.slots) + 100); return { notAllowed: cu }; }
       const free = this.freeSlots(cu, c.id);
-      let best = null;
-      for (let s = 0; s + def.din <= slots; s++) {
-        let fits = true; for (let k = 0; k < def.din; k++) if (!free[s + k]) fits = false;
-        if (fits && (best === null || Math.abs(s - want) < Math.abs(best - want))) best = s;
+      let best = null, bestD = Infinity;
+      for (let u = 0; u + def.din <= cap; u++) {
+        if (cuZone(u) !== cuZone(u + def.din - 1)) continue; // ห้ามคร่อมเส้นกั้น
+        let fits = true; for (let k = 0; k < def.din; k++) if (!free[u + k]) fits = false;
+        if (!fits) continue;
+        const cx = cu.x + cuSlotX(u) + def.din * MOD / 2;
+        const d = Math.abs(cx - c.x) - (cx <= c.x ? 0.01 : 0); // กึ่งกลางพอดีให้เลือกช่องซ้าย
+        if (d < bestD) { bestD = d; best = u; }
       }
       if (best === null) return { full: cu };
-      c.parent = cu.id; c.slot = best; c.rot = 0;
-      c.x = x0 + best * MOD + def.din * MOD / 2;
-      c.y = cu.y + CU_RAIL.yCenter;
-      return { seated: cu };
+      this.placeInSlot(c, cu, best);
+      return { seated: cu, zone: cuZone(best) };
     }
     return {};
   }
+  placeInSlot(c, cu, u) {
+    c.parent = cu.id; c.slot = u; c.rot = 0;
+    c.x = cu.x + cuSlotX(u) + DEFS[c.type].din * MOD / 2;
+    c.y = cu.y + CU.yCenter;
+  }
   freeSlots(cu, exceptId) {
-    const free = new Array(Number(cu.props.slots)).fill(true);
+    const free = new Array(cuSlots(cu.props.slots) + CU.mainMods).fill(true);
     for (const k of this.doc.comps) {
       if (k.parent !== cu.id || k.id === exceptId) continue;
       for (let i = 0; i < DEFS[k.type].din; i++) if (k.slot + i < free.length) free[k.slot + i] = false;
     }
     return free;
   }
-  usedModules(cu) { return this.doc.comps.filter((k) => k.parent === cu.id).reduce((s, k) => s + DEFS[k.type].din, 0); }
-  // ลดขนาดตู้แล้วอุปกรณ์ล้น → ย้ายออกมาวางใต้ตู้
+  usedModules(cu) { return this.doc.comps.filter((k) => k.parent === cu.id && k.slot >= CU.mainMods).reduce((s, k) => s + DEFS[k.type].din, 0); }
+  // จัดอุปกรณ์ในตู้ใหม่ตามเลขช่อง (หลังเปลี่ยนจำนวนช่อง หรือเปิดไฟล์รุ่นเก่า)
+  // ตัวที่ล้นหรือคร่อมเส้นกั้น → หาช่องว่างใกล้ที่สุด ถ้าไม่มีให้ย้ายออกมาวางใต้ตู้
   reflowCabinet(cu) {
-    const slots = Number(cu.props.slots);
+    cu.props.slots = cuSlots(cu.props.slots);
+    const cap = cu.props.slots + CU.mainMods;
+    const kids = this.doc.comps.filter((k) => k.parent === cu.id).sort((a, b) => a.slot - b.slot);
+    const taken = new Array(cap).fill(false);
     let ox = cu.x + 40;
-    for (const k of this.doc.comps) {
-      if (k.parent !== cu.id || k.slot + DEFS[k.type].din <= slots) continue;
-      delete k.parent; delete k.slot;
-      k.x = snap(ox + DEFS[k.type].din * MOD / 2); k.y = cu.y + 480; ox += DEFS[k.type].din * MOD + 40;
+    for (const k of kids) {
+      const din = DEFS[k.type].din;
+      const ok = (u) => u >= 0 && u + din <= cap && cuZone(u) === cuZone(u + din - 1) && [...Array(din).keys()].every((i) => !taken[u + i]);
+      let u = ok(k.slot) ? k.slot : null;
+      if (u === null) for (let d = 1; d < cap && u === null; d++) { if (ok(k.slot + d)) u = k.slot + d; else if (ok(k.slot - d)) u = k.slot - d; }
+      if (u === null || !CU_ALLOWED[k.type]) {
+        delete k.parent; delete k.slot;
+        k.x = snap(ox + din * MOD / 2); k.y = cu.y + cuHeight(cu.props.slots) + 120; ox += din * MOD + 40;
+        continue;
+      }
+      for (let i = 0; i < din; i++) taken[u + i] = true;
+      this.placeInSlot(k, cu, u);
     }
+  }
+  // คำเตือนการจัดวางในตู้ (ไม่เกี่ยวกับไฟฟ้า)
+  layoutWarnings() {
+    const out = [];
+    for (const k of this.doc.comps) {
+      if (!k.parent) continue;
+      const want = CU_ALLOWED[k.type], zone = cuZone(k.slot);
+      if (want === 'sub' && zone === 'main') out.push(`${k.label} เป็นลูกย่อย แต่ติดตั้งในช่องเมน — ช่องเมนควรใช้เมนเบรกเกอร์หรือเมนกันดูด`);
+      if (want === 'main' && zone === 'sub') out.push(`${k.label} เป็นเมนเบรกเกอร์ แต่ติดตั้งในแถวลูกย่อย — ควรย้ายไปช่องเมนด้านซ้าย`);
+    }
+    return out;
   }
   cabinetWidth(cu) { return cuWidth(cu.props.slots); }
 }

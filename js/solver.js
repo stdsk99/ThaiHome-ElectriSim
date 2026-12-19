@@ -226,7 +226,9 @@ function pickDownstream(circuit, states, cands, Lk) {
  * @param {{comps:Array, wires:Array}} circuit
  * @returns ผลการจำลอง (ไม่แก้ไข circuit เดิม) — states คือสถานะใหม่ของอุปกรณ์หลังเกิดทริป
  */
-export function solve(circuit) {
+export function solve(circuit, opts = {}) {
+  // opts.deferThermal = true: ไม่สั่ง Thermal Trip ทันที ให้หน้าจอสะสมความร้อนแบบเร่งเวลาเอง (ดู overloads)
+  // opts.noRcd = true: ไม่ให้ RCD ตัด (ใช้ตรวจเรื่องอื่นในด่านฝึกหัด แม้ RCD ตัดอยู่)
   const states = cloneStates(circuit);
   const events = [];
   const warnings = [];
@@ -276,10 +278,10 @@ export function solve(circuit) {
       if (!st?.on || !(p.oc || p.rcd)) continue;
       const I = an.devI[c.id] || 0, In = Number(c.props.rating);
       if (p.oc && I >= magMultiple(c) * In) mag.push(c);
-      else if (p.rcd && an.imbalance(c.id) * 1000 >= Number(c.props.sens)) rcd.push(c);
+      else if (p.rcd && !opts.noRcd && an.imbalance(c.id) * 1000 >= Number(c.props.sens)) rcd.push(c);
       else if (p.oc && I >= 1.45 * In) thermal.push(c);
     }
-    const cause = mag.length ? 'magnetic' : rcd.length ? 'leak' : thermal.length ? 'overload' : null;
+    const cause = mag.length ? 'magnetic' : rcd.length ? 'leak' : thermal.length && !opts.deferThermal ? 'overload' : null;
     if (!cause) break;
     const chosen = pickDownstream(circuit, states, cause === 'magnetic' ? mag : cause === 'leak' ? rcd : thermal, Lk);
     // ไฟรั่ว: กะพริบสายดินที่กระแสรั่วไหลผ่าน และเครื่องที่รั่ว
@@ -381,11 +383,14 @@ export function solve(circuit) {
     comps[c.id] = info;
   }
 
-  // ---- ใช้งานเกินพิกัด (ยังไม่ถึงจุดทริป) ----
+  // ---- ใช้งานเกินพิกัด (ยังไม่ถึงจุดทริป หรือรอสะสมความร้อน) ----
+  const overloads = [];
   for (const c of circuit.comps) {
     if (!prot(c, states[c.id]).oc || !states[c.id].on) continue;
     const I = an?.devI[c.id] || 0, In = Number(c.props.rating);
-    if (I > 1.13 * In) warnings.push(`${c.label}: กระแส ${I.toFixed(1)} A = ${(I / In).toFixed(2)} เท่าของพิกัด ${In} A — จะทริปจากความร้อนภายในประมาณ 1 ชั่วโมง`);
+    if (I > 1.13 * In) overloads.push({ id: c.id, I, In, ratio: I / In });
+    if (I >= 1.45 * In) warnings.push(`${c.label}: กระแส ${I.toFixed(1)} A = ${(I / In).toFixed(2)} เท่าของพิกัด ${In} A — กำลังสะสมความร้อน จะทริป (Thermal Trip)`);
+    else if (I > 1.13 * In) warnings.push(`${c.label}: กระแส ${I.toFixed(1)} A = ${(I / In).toFixed(2)} เท่าของพิกัด ${In} A — จะทริปจากความร้อนภายในประมาณ 1 ชั่วโมง`);
     else if (I > In) warnings.push(`${c.label}: กระแส ${I.toFixed(1)} A เกินพิกัด ${In} A เล็กน้อย`);
   }
   const totalI = an ? Math.abs(an.totalI) : 0;
@@ -404,7 +409,7 @@ export function solve(circuit) {
   for (const k of g.dsu.p.keys()) voltages[k] = volt(k);
   voltages[TE] = an ? Vte : null;
 
-  return { hasSource: live, states, events, warnings, notes, terminals, voltages, wires, comps, totalI, totalP };
+  return { hasSource: live, states, events, warnings, notes, terminals, voltages, wires, comps, totalI, totalP, overloads };
 }
 
 // ---------- ตรวจการออกแบบ: Ib ≤ In ≤ Iz และ TN-C-S ----------
@@ -422,6 +427,8 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
   }
   const gb = buildGraph(circuit, base);
   const checks = {};
+  const compById = new Map(circuit.comps.map((c) => [c.id, c]));
+  const inCab = (id) => { const c = compById.get(id); return !!c && (c.type === 'consumer_unit' || !!c.parent); };
 
   if (gb.dsu.find(Lk) !== gb.dsu.find(Nk)) {
     // สายเฟสที่แต่ละตัวป้องกันดูแลเอง (มีไฟเมื่อสับขึ้น ไม่มีไฟเมื่อสับลง ไม่นับวงจรของลูกย่อยถัดไป)
@@ -439,7 +446,8 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
         const wd = W.get(d.id);
         if (d !== c && wd.size && wd.size < wc.size && [...wd].every((id) => wc.has(id))) wd.forEach((id) => mine.delete(id));
       }
-      const ws = circuit.wires.filter((w) => mine.has(w.id));
+      // สายพ่วงภายในตู้ (ปลายทั้งสองอยู่ในตู้) ถือเป็นบัสบาร์ ไม่นับในการตรวจ Ib ≤ In ≤ Iz (ยังคิดความร้อนตามปกติ)
+      const ws = circuit.wires.filter((w) => mine.has(w.id) && !(inCab(w.from.c) && inCab(w.to.c)));
       if (!ws.length) continue;
       const Iz = Math.min(...ws.map(wireIz));
       const In = Number(c.props.rating);
@@ -488,6 +496,54 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
     if (!rodRoots.has(r) && !cuGRoots.has(r)) warnings.push(`${label(c.id)} ยังไม่ได้ต่อสายดิน (ขา G) — ถ้าไฟรั่วลงโครงเครื่อง คนแตะจะถูกไฟดูด`);
   }
   return checks;
+}
+
+// ---------- วงจรย่อย: โหลดที่อุปกรณ์ป้องกันแต่ละตัวจ่ายไฟให้โดยตรง (ใช้ทำ Load Schedule) ----------
+// คิดในสภาพ "ปกติ": เบรกเกอร์สับขึ้นทุกตัว สวิตช์ปิดวงจรทุกตัว ไม่มีความผิดปกติจำลอง
+export function circuitsOf(circuit) {
+  const meter = circuit.comps.find((c) => DEFS[c.type]?.source);
+  const out = {};
+  if (!meter) return out;
+  const Lk = key(meter.id, 'L_out'), Nk = key(meter.id, 'N_out');
+  const base = {};
+  for (const c of circuit.comps) {
+    const s = { ...(c.state || {}) };
+    if (DEFS[c.type]?.protect) s.on = true;
+    if (DEFS[c.type]?.faults) s.fault = null;
+    if (c.type === 'switch1') s.on = true;
+    if (c.type === 'switch2') s.pos = 'both';
+    if (c.type === 'meter') s.blown = false;
+    base[c.id] = s;
+  }
+  const gb = buildGraph(circuit, base);
+  if (gb.dsu.find(Lk) === gb.dsu.find(Nk)) return out;
+  const loadsLive = (g) => new Set(circuit.comps.filter((c) => {
+    const ld = DEFS[c.type]?.loads({ ...c, state: base[c.id] }) || [];
+    return ld.length && ld.some((l) => g.dsu.find(key(c.id, l.a)) === g.dsu.find(Lk) || g.dsu.find(key(c.id, l.b)) === g.dsu.find(Lk));
+  }).map((c) => c.id));
+  const all = loadsLive(gb);
+  const devs = circuit.comps.filter((c) => { const p = prot(c, base[c.id]); return p.oc || p.rcd; });
+  const S = new Map();
+  for (const d of devs) {
+    const off = loadsLive(buildGraph(circuit, { ...base, [d.id]: { ...base[d.id], on: false } }));
+    S.set(d.id, new Set([...all].filter((id) => !off.has(id))));
+  }
+  for (const d of devs) {
+    const sd = S.get(d.id), mine = new Set(sd);
+    for (const e of devs) {
+      const se = S.get(e.id);
+      if (e !== d && se.size && se.size < sd.size && [...se].every((id) => sd.has(id))) se.forEach((id) => mine.delete(id));
+    }
+    out[d.id] = { all: [...sd], loads: [...mine] };
+  }
+  return out;
+}
+
+// ขั้ว 2 ขั้วต่อถึงกันโดยตรงไหม (ผ่านสายไฟ/หน้าสัมผัสที่ปิดอยู่ ไม่ผ่านโหลด)
+export function isConnected(circuit, a, b) {
+  const g = buildGraph(circuit, cloneStates(circuit));
+  const ra = g.dsu.find(a);
+  return ra !== null && ra === g.dsu.find(b);
 }
 
 // สถานะของอุปกรณ์ที่ solver เปลี่ยน (เช่นเบรกเกอร์ทริป) เทียบกับเดิม

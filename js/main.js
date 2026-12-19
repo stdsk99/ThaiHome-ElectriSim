@@ -6,7 +6,7 @@ import { renderBoard, renderOverlay } from './render.js';
 import { Editor } from './editor.js';
 import { buildPalette, renderProperties } from './panels.js';
 import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
-import { MODES, newSandbox } from './levels.js';
+import { MODES, newSandbox, setupMode, checkMode, modeById } from './levels.js';
 import { renderLoadSchedule } from './loadschedule.js';
 
 const $ = (s) => document.querySelector(s);
@@ -14,14 +14,21 @@ const store = new Store(emptyDoc());
 const saved = loadSaved();
 if (saved) {
   store.replaceDoc(saved.doc);
+  migrateDoc();
   if (saved.view && Number.isFinite(saved.view.zoom)) store.view = saved.view;
 } else newSandbox(store);
+
+// เปิดงานรุ่นเก่า (ช่วง 1–2): จัดอุปกรณ์ในตู้ตามผังใหม่ และตัดสายที่ขั้วหายไป
+function migrateDoc() {
+  for (const cu of store.doc.comps.filter((c) => c.type === 'consumer_unit')) store.reflowCabinet(cu);
+  store.pruneWires();
+}
 
 const svg = $('#board');
 const viewport = $('#viewport');
 const layers = { comps: $('#layer-comps'), wires: $('#layer-wires'), terms: $('#layer-terms') };
 const overlayLayer = $('#layer-overlay');
-const ui = { fault: null, usedModules: (c) => store.usedModules(c) };
+const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null };
 let sim = null;
 let tab = 'board';
 let faultTimer = null;
@@ -29,7 +36,9 @@ const log = [];
 
 // ---------- จำลองไฟฟ้า ----------
 function simulate() {
-  sim = solve(store.doc);
+  sim = solve(store.doc, { deferThermal: true });
+  sim.warnings.unshift(...store.layoutWarnings());
+  for (const id of Object.keys(ui.heat)) if (!store.comp(id)) delete ui.heat[id];
   for (const id of changedStates(store.doc, sim)) store.comp(id).state = sim.states[id];
   if (sim.events.length) {
     const wires = new Set(), comps = new Set();
@@ -48,6 +57,37 @@ function simulate() {
     faultTimer = setTimeout(() => { ui.fault = null; refresh({ solve: false, save: false }); }, 6000);
   }
 }
+
+// ---------- Thermal Trip แบบเร่งเวลา: สะสมความร้อนแล้วตัดภายในไม่กี่วินาที ----------
+// กระแส ≥ 1.45 เท่าของ In: ตัดใน 2–10 วินาที (ยิ่งเกินมากยิ่งเร็ว) · 1.13–1.45 เท่า: ราว 30 วินาที (แทนของจริงราว 1 ชั่วโมง)
+const tripSeconds = (ratio) => (ratio >= 1.45 ? Math.min(10, Math.max(2, 4 / (ratio - 1))) : 30);
+function tickThermal(dt) {
+  const over = new Map((sim?.overloads || []).map((o) => [o.id, o]));
+  let tripped = null, changed = false;
+  for (const [id, o] of over) {
+    ui.heat[id] = Math.min(1, (ui.heat[id] || 0) + dt / tripSeconds(o.ratio));
+    changed = true;
+    if (ui.heat[id] >= 1 && !tripped) tripped = o;
+  }
+  for (const id of Object.keys(ui.heat)) {
+    if (over.has(id)) continue;
+    ui.heat[id] = Math.max(0, ui.heat[id] - dt / 5); changed = true;
+    if (ui.heat[id] <= 0) delete ui.heat[id];
+  }
+  if (tripped) {
+    const c = store.comp(tripped.id);
+    if (c) {
+      c.state = { ...c.state, on: false, tripped: 'overload' };
+      delete ui.heat[c.id];
+      const msg = `${c.label} ทริปจากความร้อน (Thermal Trip) ใช้ไฟ ${tripped.I.toFixed(1)} A = ${tripped.ratio.toFixed(2)} เท่าของพิกัด ${tripped.In} A (เร่งเวลาให้เห็นภายในไม่กี่วินาที)`;
+      addLog(msg, 'danger'); toast(msg, 'danger');
+      refresh();
+      return;
+    }
+  }
+  if (changed) renderBoard(layers, store, sim, ui); // วาดเฉพาะกระดาน (ไม่รบกวนช่องที่กำลังพิมพ์ในแผง Properties)
+}
+setInterval(() => { if ((sim?.overloads || []).length || Object.keys(ui.heat).length) tickThermal(0.25); }, 250);
 
 // ข้อความอธิบายเหตุการณ์ทริป
 function eventText(ev, c, where) {
@@ -105,6 +145,7 @@ function refresh(opts = {}) {
   renderBoard(layers, store, sim, ui);
   renderOverlay(overlayLayer, store, editor);
   renderProperties($('#props'), store, sim, actions);
+  renderMission();
   if (tab === 'ls') renderLoadSchedule($('#ls-view'), store, sim);
   $('#btn-clamp').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'clamp');
   $('#btn-volt').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'volt');
@@ -161,7 +202,8 @@ const actions = {
     store.selection = null;
     refresh();
   },
-  setWireProp(w, k, v) { store.record(); w.props[k] = v; refresh({ solve: false }); },
+  setWireProp(w, k, v) { store.record(); w.props[k] = v; refresh(); },
+  heatOf: (id) => ui.heat[id] || 0,
 };
 
 // ---------- ข้อความสถานะ / บันทึกเหตุการณ์ ----------
@@ -194,7 +236,7 @@ buildPalette($('#palette'), (type, preset) => editor.startPlace(type, preset));
 // ---------- แถบเครื่องมือ ----------
 $('#btn-new').addEventListener('click', () => {
   if (!confirm('เริ่มกระดานใหม่? งานบนกระดานตอนนี้จะหายไป (Export เก็บไว้ก่อนได้)')) return;
-  newSandbox(store); editor.cancel(); refresh(); addLog('เริ่มกระดาน Sandbox ใหม่');
+  newSandbox(store); editor.cancel(); ui.mission = null; ui.heat = {}; modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่');
 });
 $('#btn-export').addEventListener('click', () => { exportJSON(store); status('ดาวน์โหลดไฟล์ .json แล้ว'); });
 $('#btn-import').addEventListener('click', () => $('#file-import').click());
@@ -203,7 +245,7 @@ $('#file-import').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     const doc = await importJSON(f);
-    store.replaceDoc(doc); editor.cancel(); fitView(); refresh();
+    store.replaceDoc(doc); migrateDoc(); editor.cancel(); ui.mission = null; ui.heat = {}; modeSel.value = modeById(store.doc.mode).id; fitView(); refresh();
     addLog(`นำเข้าไฟล์ ${f.name}`); status('นำเข้าไฟล์เรียบร้อย');
   } catch (err) { toast('นำเข้าไม่ได้: ' + err.message, 'danger'); }
 });
@@ -215,8 +257,47 @@ $('#btn-fit').addEventListener('click', () => { fitView(); refresh({ solve: fals
 $('#btn-zoom100').addEventListener('click', () => { store.view.zoom = 1; refresh({ solve: false }); });
 
 const modeSel = $('#mode');
-modeSel.innerHTML = MODES.map((m) => `<option value="${m.id}" ${m.ready ? '' : 'disabled'}>${m.name}${m.ready ? '' : ' (ช่วง 3)'}</option>`).join('');
-modeSel.value = 'sandbox';
+modeSel.innerHTML = MODES.map((m) => `<option value="${m.id}">${m.name}</option>`).join('');
+modeSel.value = modeById(store.doc.mode).id;
+modeSel.addEventListener('change', () => {
+  const id = modeSel.value;
+  if (!confirm(`เริ่ม "${modeById(id).name}"? งานบนกระดานตอนนี้จะถูกแทนที่ (กด "ส่งออก" เก็บไว้ก่อนได้)`)) { modeSel.value = modeById(store.doc.mode).id; return; }
+  startMode(id);
+});
+function startMode(id) {
+  setupMode(store, id);
+  editor.cancel(); ui.mission = null; ui.heat = {};
+  fitView(); refresh();
+  addLog(`เริ่ม ${modeById(id).name}`);
+  status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน' : 'อ่านโจทย์ที่แผงด้านขวา แล้วกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
+}
+
+// ---------- แผงโจทย์ (ด่าน 1–5) ----------
+function renderMission() {
+  const el = $('#mission');
+  const mode = modeById(store.doc.mode);
+  if (mode.id === 'sandbox') { el.hidden = true; return; }
+  el.hidden = false;
+  const m = ui.mission?.mode === mode.id ? ui.mission : null;
+  const pass = m && m.results.length && m.results.every((r) => r.ok);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  el.innerHTML = `<div class="panel-title">โจทย์</div><div class="mission-body">
+    <div class="mission-name">${esc(mode.name)}</div>
+    <ol class="brief">${mode.brief.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>
+    <div class="btn-row"><button class="btn primary" id="btn-check">ตรวจคำตอบ</button><button class="btn" id="btn-restart">เริ่มด่านนี้ใหม่</button></div>
+    ${m ? `${pass ? '<div class="pass-banner">ผ่านด่าน! ทุกข้อถูกต้อง</div>' : ''}
+      <ul class="results">${m.results.map((r) => `<li class="${r.ok ? 'ok' : 'bad'}"><span>${r.ok ? '✓' : '✗'}</span><div>${esc(r.text)}${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</div></li>`).join('')}</ul>
+      <div class="note small-note">ตรวจเมื่อ ${m.at} · แก้แล้วกดตรวจใหม่ได้</div>` : '<div class="note small-note">โปรแกรมจะลองสับสวิตช์ จำลองไฟรั่วและลัดวงจรบนสำเนาของงาน แล้วตรวจจากพฤติกรรมไฟฟ้า ไม่บังคับตำแหน่งวาง</div>'}
+  </div>`;
+  $('#btn-check').onclick = () => {
+    const results = checkMode(store.doc, mode.id);
+    ui.mission = { mode: mode.id, results, at: new Date().toLocaleTimeString('th-TH', { hour12: false }) };
+    const ok = results.filter((r) => r.ok).length;
+    addLog(`ตรวจคำตอบ ${mode.name}: ผ่าน ${ok}/${results.length} ข้อ`, ok === results.length ? '' : 'warn');
+    renderMission();
+  };
+  $('#btn-restart').onclick = () => { if (confirm('เริ่มด่านนี้ใหม่? งานที่ทำไว้จะหายไป')) startMode(mode.id); };
+}
 
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {
   tab = b.dataset.tab;
@@ -241,7 +322,7 @@ function fitView() {
 }
 
 // เปิดให้ทดสอบอัตโนมัติ/ดีบักผ่าน Console ได้
-window.electrisim = { store, actions, get sim() { return sim; }, refresh, editor };
+window.electrisim = { store, actions, get sim() { return sim; }, refresh, editor, tickThermal, startMode, ui };
 
 refresh({ save: false });
 addLog(saved ? 'โหลดงานที่บันทึกไว้ในเครื่องแล้ว' : 'เริ่มกระดาน Sandbox (ตู้ 8 ช่อง)');

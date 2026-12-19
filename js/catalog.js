@@ -37,6 +37,7 @@ export const IZ_NOTE =
 
 // ---------- ตัวช่วย ----------
 const opts = (arr) => arr.map((v) => ({ value: v, label: String(v) }));
+const CU_SLOT_OPTIONS_ = [4, 6, 8, 10, 12];
 const chain = (ids) => ids.slice(1).map((id, i) => [ids[i], id]);
 
 // ขั้วของอุปกรณ์ราง DIN
@@ -91,21 +92,25 @@ export const DEFS = {
     links: () => [], loads: () => [],
     earth: true,
   },
+  // ผังตู้ (ช่วง 3): ช่องเมน 2 โมดูลด้านซ้าย มีเส้นกั้นแยกจากแถวลูกย่อย
+  // บาร์ N แนวตั้งข้างช่องเมน, บาร์ G แนวนอนด้านบนค่อนขวา (สายดินออกขวาไปหลักดิน)
+  // slots = จำนวนช่องลูกย่อย (4/6/8/10/12) ไม่รวมช่องเมน
   consumer_unit: {
     name: 'ตู้ Consumer Unit (ราง DIN)', group: 'แหล่งจ่าย & โครงสร้าง', din: 0, prefix: 'CU',
     anchor: 'topleft', noRotate: true,
-    props: { slots: { label: 'จำนวนช่อง', type: 'select', options: opts([4, 6, 8, 12, 14]), default: 8 } },
+    props: { slots: { label: 'จำนวนช่องลูกย่อย', type: 'select', options: opts(CU_SLOT_OPTIONS_), default: 8 } },
     state: {},
-    box: (p) => ({ x: 0, y: 0, w: cuWidth(p.slots), h: 400 }),
+    box: (p) => ({ x: 0, y: 0, w: cuWidth(p.slots), h: cuHeight(p.slots) }),
     terms: (p) => {
-      const n = Number(p.slots) + 1, t = [];
-      for (let i = 0; i < n; i++) t.push({ id: 'N' + (i + 1), x: 40 + i * 40, y: 300, kind: 'N', label: 'บาร์ N' });
-      for (let i = 0; i < n; i++) t.push({ id: 'G' + (i + 1), x: 40 + i * 40, y: 360, kind: 'G', label: 'บาร์ G' });
+      const k = cuBarCount(p.slots), t = [];
+      for (let i = 0; i < k; i++) t.push({ id: 'N' + (i + 1), x: CU.nBarX, y: CU.nBarY0 + i * 20, kind: 'N', label: 'บาร์ N' });
+      const gx0 = cuWidth(p.slots) - 60 - 20 * (k - 1);
+      for (let i = 0; i < k; i++) t.push({ id: 'G' + (i + 1), x: gx0 + i * 20, y: CU.gBarY, kind: 'G', label: 'บาร์ G' });
       return t;
     },
     links: (c) => {
-      const n = Number(c.props.slots) + 1, N = [], G = [];
-      for (let i = 1; i <= n; i++) { N.push('N' + i); G.push('G' + i); }
+      const k = cuBarCount(c.props.slots), N = [], G = [];
+      for (let i = 1; i <= k; i++) { N.push('N' + i); G.push('G' + i); }
       return [...chain(N), ...chain(G)];
     },
     loads: () => [],
@@ -153,6 +158,7 @@ export const DEFS = {
     props: {
       rating: { label: 'พิกัด In (A)', type: 'select', options: opts([6, 10, 16, 20, 25, 32, 40]), default: 16 },
       curve: { label: 'Curve', type: 'select', options: opts(['B', 'C']), default: 'C' },
+      circuit: { label: 'ชื่อวงจร', type: 'text', default: '' },
     },
     state: { on: true, tripped: null },
     box: () => box(40, 100), terms: () => T1P,
@@ -164,6 +170,7 @@ export const DEFS = {
     props: {
       rating: { label: 'พิกัด In (A)', type: 'select', options: opts([10, 16, 20, 25, 32, 40]), default: 16 },
       sens: { label: 'ความไว IΔn (mA)', type: 'select', options: opts([10, 30]), default: 30 },
+      circuit: { label: 'ชื่อวงจร', type: 'text', default: '' },
     },
     state: { on: true, tripped: null },
     box: () => box(80, 100), terms: () => T2P,
@@ -223,7 +230,7 @@ export const DEFS = {
       { id: 'T1', x: -20, y: 40, kind: 'SW', label: 'T1' },
       { id: 'T2', x: 20, y: 40, kind: 'SW', label: 'T2' },
     ],
-    links: (c) => [['COM', c.state.pos === 2 ? 'T2' : 'T1']],
+    links: (c) => (c.state.pos === 'both' ? [['COM', 'T1'], ['COM', 'T2']] : [['COM', c.state.pos === 2 ? 'T2' : 'T1']]), // 'both' ใช้ภายใน solver เพื่อหาโหลดของแต่ละวงจร
     loads: () => [], toggle: 'pos2',
   },
   socket: {
@@ -282,8 +289,33 @@ function faultLinks(c) {
   return [];
 }
 
-export function cuWidth(slots) { return Number(slots) * MOD + 80; }
-export const CU_RAIL = { x0: 40, yCenter: 140, top: 60, bottom: 220 };
+// ---------- ผังตู้ Consumer Unit ----------
+export const CU_SLOT_OPTIONS = [4, 6, 8, 10, 12];
+export const CU = {
+  mainX0: 80,      // ช่องเมน 2 โมดูล: x 80–160
+  mainMods: 2,
+  divX: 180,       // เส้นกั้นช่องเมน / แถวลูกย่อย
+  subX0: 200,      // ช่องลูกย่อยช่องแรก
+  yCenter: 200, top: 130, bottom: 270, // แนวราง DIN (เบรกเกอร์สูง 100, ขั้วบน/ล่าง ±60)
+  stripY: 290,     // แถบป้ายวงจรใต้ลูกย่อย
+  nBarX: 40, nBarY0: 100, // บาร์ N แนวตั้ง
+  gBarY: 60,       // บาร์ G แนวนอนด้านบน
+};
+// จำนวนช่องลูกย่อยที่ใช้ได้ (ไฟล์เก่าที่ตั้ง 14 ช่อง → 12)
+export function cuSlots(v) {
+  const n = Number(v);
+  if (CU_SLOT_OPTIONS.includes(n)) return n;
+  return CU_SLOT_OPTIONS.reduce((b, o) => (o <= n ? o : b), CU_SLOT_OPTIONS[0]);
+}
+export function cuBarCount(slots) { return cuSlots(slots) + 2; }
+export function cuWidth(slots) { return CU.subX0 + cuSlots(slots) * MOD + 60; }
+export function cuHeight(slots) { return Math.max(400, CU.nBarY0 + 20 * cuBarCount(slots) + 40); }
+// ตำแหน่งช่อง: เลขช่องรวม u = 0–1 ช่องเมน, 2.. = ลูกย่อย (u−2 คือช่องลูกย่อยที่ u−1)
+export function cuSlotX(u) { return u < CU.mainMods ? CU.mainX0 + u * MOD : CU.subX0 + (u - CU.mainMods) * MOD; }
+export function cuZone(u) { return u < CU.mainMods ? 'main' : 'sub'; }
+// อุปกรณ์ที่ติดตั้งในช่องตู้ได้ (เฉพาะเบรกเกอร์), และโซนที่ควรอยู่
+export const CU_ALLOWED = { main_breaker: 'main', rcd_main: 'any', mcb: 'sub', rcbo: 'sub' };
+export const CU_RAIL = CU; // ชื่อเดิม (ช่วง 1–2)
 
 // ค่าเริ่มต้นของ props / state ของอุปกรณ์ชนิดหนึ่ง
 export function defaultProps(type) {

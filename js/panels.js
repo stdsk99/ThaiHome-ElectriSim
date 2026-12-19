@@ -36,6 +36,7 @@ export function renderProperties(el, store, sim, act) {
 function field(label, inner) { return `<label class="fld"><span>${esc(label)}</span>${inner}</label>`; }
 
 function inputFor(k, spec, value) {
+  if (spec.type === 'text') return `<input data-prop="${k}" type="text" maxlength="24" value="${esc(value)}" placeholder="เช่น แสงสว่าง ชั้น 1">`;
   if (spec.type === 'select') {
     return `<select data-prop="${k}">${spec.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
   }
@@ -54,7 +55,7 @@ function compPanel(el, store, c, sim, act) {
 
   const propsHtml = Object.entries(def.props).map(([k, spec]) => field(spec.label, inputFor(k, spec, c.props[k]))).join('');
   const din = def.din ? `<div class="note">อุปกรณ์ราง DIN ขนาด ${def.din} โมดูล${c.parent ? ` · อยู่ในตู้ ${esc(store.comp(c.parent)?.label)} ช่อง ${c.slot + 1}–${c.slot + def.din}` : ' · ลากไปวางบนแถบรางในตู้เพื่อติดตั้ง'}</div>` : '';
-  const cuInfo = c.type === 'consumer_unit' ? `<div class="note">ใช้ไป ${store.usedModules(c)} จาก ${c.props.slots} ช่อง · บาร์ N และบาร์ G แยกกัน (ต่อจุด N-G เองตามระบบ TN-C-S)</div>` : '';
+  const cuInfo = c.type === 'consumer_unit' ? `<div class="note">ช่องลูกย่อยใช้ไป ${store.usedModules(c)} จาก ${c.props.slots} ช่อง · ช่องเมน 2 โมดูลแยกด้านซ้าย · ช่องในตู้ติดตั้งได้เฉพาะเบรกเกอร์ (วางผิดโซนได้แต่โปรแกรมเตือน) · บาร์ N (แนวตั้ง) และบาร์ G (ด้านบน) แยกกัน ต่อจุด N-G เองตามระบบ TN-C-S</div>` : '';
 
   let ctrl = '';
   if (def.toggle === 'onoff') ctrl += `<button data-act="toggle" class="btn ${s.on ? '' : 'primary'}">${s.on ? 'สับลง (OFF)' : s.tripped ? 'รีเซ็ต / สับขึ้น (ON)' : 'สับขึ้น (ON)'}</button>`;
@@ -69,7 +70,9 @@ function compPanel(el, store, c, sim, act) {
       <button data-act="fault" data-v="" class="btn">ยกเลิก</button></div>`;
   }
   const reading = def.meterKind === 'V' ? `<div class="reading">${info.V || 0} V</div>` : def.meterKind === 'A' ? `<div class="reading">${fmtA(info.I || 0)} A</div>` : '';
-  const thru = def.protect || def.toggle ? `<div class="note">กระแสผ่านอุปกรณ์: ${fmtA(info.I || 0)} A</div>` : '';
+  const heat = act.heatOf ? act.heatOf(c.id) : 0;
+  const thru = (def.protect || def.toggle ? `<div class="note">กระแสผ่านอุปกรณ์: ${fmtA(info.I || 0)} A</div>` : '')
+    + (heat > 0 ? `<div class="heat-row"><span>ความร้อนสะสม (Thermal)</span><div class="heat-track"><div style="width:${Math.round(heat * 100)}%"></div></div><b>${Math.round(heat * 100)}%</b></div>` : '');
   const leakRow = info.leak !== undefined ? `<div class="kv"><span>กระแสรั่วที่ RCD วัดได้</span><b>${(info.leak * 1000).toFixed(1)} mA</b></div>` : '';
   const ck = info.check;
   const checkRow = ck ? `<div class="check ${ck.ok ? 'ok' : 'bad'}"><b>Ib ≤ In ≤ Iz ${ck.ok ? 'ผ่าน' : 'ไม่ผ่าน'}</b>
@@ -92,7 +95,8 @@ function compPanel(el, store, c, sim, act) {
   el.querySelectorAll('[data-prop]').forEach((inp) => inp.addEventListener('change', () => {
     const spec = def.props[inp.dataset.prop];
     let v = inp.value;
-    if (spec.type === 'number') { v = Number(v); if (!Number.isFinite(v)) return; v = Math.min(spec.max ?? v, Math.max(spec.min ?? v, v)); }
+    if (spec.type === 'text') v = v.trim().slice(0, 24);
+    else if (spec.type === 'number') { v = Number(v); if (!Number.isFinite(v)) return; v = Math.min(spec.max ?? v, Math.max(spec.min ?? v, v)); }
     else if (spec.options.every((o) => typeof o.value === 'number')) v = Number(v);
     act.setProp(c, inp.dataset.prop, v);
   }));
