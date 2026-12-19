@@ -124,20 +124,11 @@ function drawShape(c, info, ui) {
     case 'ammeter':
       return dinBody(80, 'AMP', 'A', c) + `<rect x="-32" y="-18" width="64" height="30" rx="3" class="lcd"/><text x="0" y="3" class="lcd-big">${info ? fmtA(info.I) : '0.00'}A</text>`;
     case 'switch1':
-      return `<rect x="-20" y="-30" width="40" height="60" rx="6" class="body sw"/>
-        <rect x="-11" y="-20" width="22" height="40" rx="4" class="rocker ${s.on ? 'on' : ''}"/>
-        <text x="0" y="${s.on ? -6 : 14}" class="tiny b">${s.on ? 'ON' : 'OFF'}</text>`;
-    case 'switch2': {
-      const tx = s.pos === 2 ? 20 : -20;
-      return `<rect x="-30" y="-30" width="60" height="60" rx="6" class="body sw"/>
-        <circle cx="0" cy="-18" r="3" class="dot"/><circle cx="-20" cy="18" r="3" class="dot"/><circle cx="20" cy="18" r="3" class="dot"/>
-        <line x1="0" y1="-18" x2="${tx}" y2="18" class="sw-blade"/>
-        <text x="-20" y="5" class="tiny">1</text><text x="20" y="5" class="tiny">2</text>`;
-    }
+      return switchArt(1, { on: s.on }, true);
+    case 'switch2':
+      return switchArt(2, { pos: s.pos }, true);
     case 'socket':
-      return `<g transform="scale(1.5)"><rect x="-30" y="-30" width="60" height="60" rx="8" class="body socket"/>
-        <rect x="-16" y="-8" width="6" height="14" rx="2" class="hole"/><rect x="10" y="-8" width="6" height="14" rx="2" class="hole"/>
-        <circle cx="0" cy="14" r="4" class="hole"/>
+      return `<g transform="scale(1.5)">${socketArt(!!info?.live)}
         ${Number(p.plugW) > 0 ? `<text x="0" y="-16" class="tiny ${info?.on ? 'on-txt' : ''}">${esc(p.plugW)}W</text>` : ''}</g>
         ${faultBadge(s)}`;
     case 'lamp': {
@@ -208,7 +199,49 @@ export function loadArt(kind, on) {
   }
 }
 // ไอคอนในแถบอุปกรณ์ (ภาพเดียวกับบนกระดาน แบบย่อ)
+// สวิตช์ติดผนังแบบเหมือนจริง: หน้ากากขาว + ขอบ + สกรู + ปุ่มกดที่เอียงตามสถานะ
+// kind 1 = สวิตช์ 1 ทาง (กรอบ 40×60), kind 2 = สวิตช์ 2 ทาง (กรอบ 60×60, เห็นหน้าสัมผัสที่โยกไป 1 หรือ 2)
+export function switchArt(kind, st, labels) {
+  if (kind === 1) {
+    const on = !!st.on;
+    return `<g class="wsw ${on ? 'on' : ''}">
+      <rect x="-20" y="-30" width="40" height="60" rx="5" class="body sw-plate"/>
+      <rect x="-15" y="-25" width="30" height="50" rx="3" class="sw-frame"/>
+      <circle cx="0" cy="-27.5" r="1.6" class="sw-screw"/><circle cx="0" cy="27.5" r="1.6" class="sw-screw"/>
+      <rect x="-10" y="-19" width="20" height="38" rx="3" class="sw-rocker"/>
+      <rect x="-10" y="${on ? -19 : 0}" width="20" height="19" rx="3" class="sw-press"/>
+      <rect x="-6" y="${on ? -15 : 11}" width="12" height="3" rx="1.5" class="sw-led"/>
+      ${labels ? `<text x="0" y="${on ? 13 : -6}" class="tiny b sw-txt">${on ? 'ON' : 'OFF'}</text>` : ''}
+    </g>`;
+  }
+  const p2 = st.pos === 2, tx = p2 ? 20 : -20;
+  return `<g class="wsw2">
+    <rect x="-30" y="-30" width="60" height="60" rx="5" class="body sw-plate"/>
+    <rect x="-25" y="-25" width="50" height="50" rx="3" class="sw-frame"/>
+    <circle cx="-27.5" cy="0" r="1.6" class="sw-screw"/><circle cx="27.5" cy="0" r="1.6" class="sw-screw"/>
+    <rect x="-20" y="-22" width="40" height="44" rx="3" class="sw-rocker"/>
+    <rect x="${p2 ? 0 : -20}" y="-22" width="20" height="44" rx="3" class="sw-press"/>
+    <circle cx="0" cy="-15" r="2.6" class="dot"/><circle cx="-12" cy="15" r="2.6" class="dot"/><circle cx="12" cy="15" r="2.6" class="dot"/>
+    <line x1="0" y1="-15" x2="${tx * 0.6}" y2="15" class="sw-blade"/>
+    ${labels ? '<text x="-12" y="4" class="tiny b">1</text><text x="12" y="4" class="tiny b">2</text>' : '<path d="M-17 -18 l3 -3 l3 3 M11 18 l3 3 l3 -3" class="sw-arrow"/>'}
+  </g>`;
+}
+// เต้ารับมีกราวด์ 3 ขาแบบเหมือนจริง (กรอบ 60×60 ก่อนขยาย): ขาแบน 2 รู + รูกราวด์กลม · รูเรืองแสงเมื่อมีไฟ
+export function socketArt(live) {
+  return `<g class="wsock ${live ? 'live' : ''}">
+    <rect x="-30" y="-30" width="60" height="60" rx="8" class="body socket"/>
+    <rect x="-25" y="-25" width="50" height="50" rx="6" class="sock-frame"/>
+    <circle cx="0" cy="-27" r="1.6" class="sw-screw"/><circle cx="0" cy="27" r="1.6" class="sw-screw"/>
+    <rect x="-20" y="-18" width="40" height="38" rx="9" class="sock-face"/>
+    <rect x="-16" y="-8" width="6" height="14" rx="2" class="hole"/><rect x="10" y="-8" width="6" height="14" rx="2" class="hole"/>
+    <circle cx="0" cy="13" r="4" class="hole"/>
+  </g>`;
+}
+
 export function paletteIcon(item) {
+  if (item.type === 'switch1') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${switchArt(1, { on: true }, false)}</svg>`;
+  if (item.type === 'switch2') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${switchArt(2, { pos: 1 }, false)}</svg>`;
+  if (item.type === 'socket') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${socketArt(false)}</svg>`;
   if (item.type === 'load') return `<svg class="pal-ico" viewBox="-52 -34 106 66"><g class="art">${loadArt(item.preset?.kind || 'general', true)}</g></svg>`;
   if (item.type === 'lamp') return `<svg class="pal-ico" viewBox="-30 -40 60 76"><g class="bulb lit"><path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"/><path d="M-4 8 Q-2 3 0 8 Q2 13 4 8" class="bulb-filament"/><rect x="-11" y="-34" width="22" height="22" rx="3" class="bulb-base"/></g></svg>`;
   return null;

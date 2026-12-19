@@ -156,3 +156,15 @@ test('เปิด/ปิดช่องเมนกันดูด: ลูก�
   assert.equal(cuZone(rcd.slot, cu.props), 'sub');
   assert.ok(!rcd.props._bus);
 });
+
+test('เต้ารับบอกว่ามีไฟที่ช่องเสียบ (ใช้วาดรูเรืองแสง) แม้ยังไม่ได้เสียบเครื่อง', () => {
+  const { st, cb, cu } = board();
+  const so = st.addComp('socket', 0, 1500);
+  const W = (a, ta, b, tb, type) => st.addWire({ c: a.id, t: ta }, { c: b.id, t: tb }, [], { type, size: 2.5, length: 5 });
+  W(cb, 'L_out', so, 'L', 'L'); W(cu, 'N4', so, 'N', 'N'); W(cu, 'G4', so, 'G', 'G');
+  const r = solve(st.doc);
+  assert.equal(r.comps[so.id].live, true);
+  assert.equal(r.comps[so.id].on, false, 'ยังไม่มีเครื่องเสียบ จึงไม่มีโหลดทำงาน');
+  st.comp(cb.id).state.on = false;
+  assert.equal(solve(st.doc).comps[so.id].live, false);
+});

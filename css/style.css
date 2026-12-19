@@ -134,6 +134,19 @@ button, select, input { font-family: inherit; font-size: 13px; }
 .sw { fill: #fdfdfd; } .rocker { fill: #e7eaee; stroke: #7f8c8d; } .rocker.on { fill: #d8f3e3; stroke: #1f9d55; }
 .dot { fill: #34495e; } .sw-blade { stroke: #34495e; stroke-width: 3; stroke-linecap: round; }
 .socket { fill: #fff8f0; } .hole { fill: #34495e; }
+/* สวิตช์ / เต้ารับ แบบเหมือนจริง */
+.sw-plate { fill: #fbfbf8; stroke: #9aa5b1; }
+.sw-frame, .sock-frame { fill: #f1f2ee; stroke: #c9cfd6; stroke-width: 1; }
+.sw-screw { fill: #c7ccd2; stroke: #8a939c; stroke-width: .6; }
+.sw-rocker { fill: #ffffff; stroke: #aab3bc; stroke-width: 1; }
+.sw-press { fill: #e3e6ea; stroke: none; opacity: .9; }
+.sw-led { fill: #b5bcc4; }
+.wsw.on .sw-led { fill: #22c55e; }
+.wsw.on .sw-rocker { stroke: #1f9d55; }
+.sw-arrow { fill: none; stroke: #5b6470; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#board .sw-txt { font-size: 8px; }
+.sock-face { fill: #ffffff; stroke: #d3d8de; stroke-width: 1; }
+.wsock.live .hole { fill: #7c2d12; stroke: #f59e0b; stroke-width: 1.2; filter: drop-shadow(0 0 2px rgba(245, 158, 11, .9)); }
 .lamp { fill: #fafafa; stroke: #7f8c8d; stroke-width: 2; }
 .lamp.lit { fill: #ffe46b; stroke: #e1a700; filter: drop-shadow(0 0 10px #ffd400); }
 .lamp-x { stroke: #7f8c8d; stroke-width: 1.5; }

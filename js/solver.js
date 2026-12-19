@@ -392,6 +392,11 @@ export function solve(circuit, opts = {}) {
     }
     if (an && an.devI[c.id] !== undefined && !info.I) info.I = an.devI[c.id];
     if (def.meterKind === 'A') info.on = live && potential(key(c.id, 'L_in')) === 'L';
+    // เต้ารับ: มีไฟที่ช่องเสียบไหม (ใช้แสดงภาพรูเรืองแสง แม้ยังไม่ได้เสียบเครื่อง)
+    if (c.type === 'socket') {
+      const vl = volt(key(c.id, 'L')), vn = volt(key(c.id, 'N'));
+      info.live = vl !== null && vn !== null && Math.abs(vl - vn) > V_NOMINAL / 2;
+    }
     if (DEFS[c.type].protect && prot(c, states[c.id]).rcd) info.leak = an ? an.imbalance(c.id) : 0;
     // แรงดันสัมผัสที่โครงเครื่อง (เทียบกับดินจริง)
     if (def.faults) {
