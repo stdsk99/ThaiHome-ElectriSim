@@ -1,5 +1,5 @@
 // render.js — วาดกระดาน CAD ด้วย SVG (อุปกรณ์ สายไฟ ขั้วต่อ และสิ่งที่กำลังวาด)
-import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount, isPlugOn, busRating } from './catalog.js';
+import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount, cuLayout, isPlugOn, busRating } from './catalog.js';
 import { key } from './solver.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -66,16 +66,16 @@ function drawShape(c, info, ui) {
         <line x1="-24" y1="22" x2="24" y2="22" class="rod"/><line x1="-16" y1="30" x2="16" y2="30" class="rod"/><line x1="-8" y1="38" x2="8" y2="38" class="rod"/>
         <text x="30" y="0" class="small" text-anchor="start">หลักดิน</text>`;
     case 'consumer_unit': {
-      const n = cuSlots(p.slots), W = cuWidth(n), H = cuHeight(n), k = cuBarCount(n);
-      const subW = n * MOD, gx0 = W - 60 - 20 * (k - 1);
+      const n = cuSlots(p.slots), L = cuLayout(p), W = cuWidth(n, p), H = cuHeight(n), k = cuBarCount(n);
+      const subW = n * MOD, gx0 = W - 60 - 20 * (k - 1), sx0 = L.subX0;
       let ticks = '';
       for (let i = 0; i < n; i++) {
-        const x = CU.subX0 + i * MOD;
+        const x = sx0 + i * MOD;
         ticks += `<text x="${x + 20}" y="${CU.top - 6}" class="tiny muted">${i + 1}</text>`;
         if (i) ticks += `<line x1="${x}" y1="${CU.top}" x2="${x}" y2="${CU.bottom}" class="slot-line"/>`;
       }
       const used = ui.usedModules(c);
-      const bus = info?.bus, bx0 = CU.mainX0 + MOD, bx1 = CU.subX0 + subW - 4;
+      const bus = info?.bus, bx0 = (L.rcd ? L.rcdX0 : CU.mainX0) + MOD, bx1 = sx0 + subW - 4;
       const busTxt = `บัสบาร์ L ${busRating(c)}A` + (bus?.I ? ` · ${fmtA(bus.I)} A` : '');
       const hole = (x, y) => `<circle cx="${x}" cy="${y}" r="6" class="cu-hole"/>`;
       return `<rect x="0" y="0" width="${W}" height="${H}" rx="14" class="cu"/>
@@ -90,15 +90,18 @@ function drawShape(c, info, ui) {
         <rect x="${CU.mainX0 - 4}" y="${CU.top}" width="${CU.mainMods * MOD + 8}" height="${CU.bottom - CU.top}" class="rail-zone main-zone"/>
         <text x="${CU.mainX0 + MOD}" y="${CU.top - 6}" class="tiny b">เมน</text>
         <line x1="${CU.divX}" y1="${CU.top - 16}" x2="${CU.divX}" y2="${CU.bottom + 16}" class="cu-divider"/>
-        <rect x="${CU.subX0}" y="${CU.top}" width="${subW}" height="${CU.bottom - CU.top}" class="rail-zone"/>
-        <rect x="${CU.mainX0 - 8}" y="${CU.yCenter - 8}" width="${CU.subX0 + subW + 8 - CU.mainX0 + 8}" height="16" class="rail"/>
+        ${L.rcd ? `<rect x="${L.rcdX0 - 4}" y="${CU.top}" width="${CU.rcdMods * MOD + 8}" height="${CU.bottom - CU.top}" class="rail-zone main-zone rcd-zone"/>
+        <text x="${L.rcdX0 + MOD}" y="${CU.top - 6}" class="tiny b">เมนกันดูด</text>
+        <line x1="${L.rcdDivX}" y1="${CU.top - 16}" x2="${L.rcdDivX}" y2="${CU.bottom + 16}" class="cu-divider"/>` : ''}
+        <rect x="${sx0}" y="${CU.top}" width="${subW}" height="${CU.bottom - CU.top}" class="rail-zone"/>
+        <rect x="${CU.mainX0 - 8}" y="${CU.yCenter - 8}" width="${sx0 + subW + 8 - CU.mainX0 + 8}" height="16" class="rail"/>
         <g class="busbar ${bus?.live ? 'live' : ''} ${bus && bus.I > bus.rating ? 'over' : ''}">
           <rect x="${bx0}" y="${CU.busY - 5}" width="${bx1 - bx0}" height="10" rx="2" class="bus-cu"/>
-          ${Array.from({ length: n }, (_, i) => `<rect x="${CU.subX0 + i * MOD + 16}" y="${CU.busY - 9}" width="8" height="18" rx="1" class="bus-fin"/>`).join('')}
+          ${Array.from({ length: n }, (_, i) => `<rect x="${sx0 + i * MOD + 16}" y="${CU.busY - 9}" width="8" height="18" rx="1" class="bus-fin"/>`).join('')}
         </g>
         ${ticks}
-        <rect x="${CU.mainX0 - 4}" y="${CU.stripY}" width="${CU.subX0 + subW - CU.mainX0 + 4}" height="22" rx="3" class="label-strip"/>
-        <text x="40" y="${H - 16}" class="small b" text-anchor="start">ตู้ Consumer Unit · ลูกย่อย ${n} ช่อง · <tspan class="${bus?.live ? 'bus-live-txt' : 'muted'} ${bus && bus.I > bus.rating ? 'warn-txt' : ''}">${busTxt}</tspan></text>
+        <rect x="${CU.mainX0 - 4}" y="${CU.stripY}" width="${sx0 + subW - CU.mainX0 + 4}" height="22" rx="3" class="label-strip"/>
+        <text x="40" y="${H - 16}" class="small b" text-anchor="start">ตู้ Consumer Unit · ${L.rcd ? 'มีช่องเมนกันดูด · ' : ''}ลูกย่อย ${n} ช่อง · <tspan class="${bus?.live ? 'bus-live-txt' : 'muted'} ${bus && bus.I > bus.rating ? 'warn-txt' : ''}">${busTxt}</tspan></text>
         <text x="${W - 40}" y="${H - 16}" class="small ${used > n ? 'warn-txt' : 'muted'}" text-anchor="end">ใช้ ${used}/${n} ช่อง</text>`;
     }
     case 'junction': {

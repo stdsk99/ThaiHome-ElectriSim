@@ -167,7 +167,9 @@ const actions = {
   setLabel(c, v) { store.record(); c.label = v.slice(0, 16); refresh({ solve: false }); },
   setProp(c, k, v) {
     store.record();
+    const old = c.props[k];
     c.props[k] = v;
+    if (c.type === 'consumer_unit' && k === 'rcdSlot' && old !== v) { store.remapRcdSlot(c, v === 'yes'); store.reflowCabinet(c); store.pruneWires(); }
     if (c.type === 'load' && k === 'kind') { c.props.W = LOAD_KINDS[v].W; c.props.PF = LOAD_KINDS[v].PF; }
     if (c.type === 'consumer_unit' && k === 'slots') { store.reflowCabinet(c); store.pruneWires(); }
     if (c.type === 'junction' && k === 'ways') store.pruneWires();

@@ -65,7 +65,7 @@ const T2P_BUS = [
   { id: 'N_out', x: 20, y: 60, kind: 'N', label: 'N ออก' },
 ];
 // เมน 2P ในช่องเมนของตู้: ขา L ออกต่อลงบัสบาร์ภายใน (ไม่มีขั้วให้เดินสาย) เหลือขั้ว N ออกให้เดินไปบาร์ N
-// props._bus ถูกตั้งโดย model.js ตอนติดตั้งในช่องเมน (ไม่แสดงในแผง Properties)
+// props._bus ถูกตั้งโดย model.js ตอนติดตั้งในช่องที่จ่ายบัสบาร์ (ช่องเมน หรือช่องเมนกันดูดเมื่อตู้เปิดช่องนี้) ไม่แสดงในแผง Properties
 const T2P_MAINBUS = [
   { id: 'L_in', x: -20, y: -60, kind: 'L', label: 'L เข้า' },
   { id: 'N_in', x: 20, y: -60, kind: 'N', label: 'N เข้า' },
@@ -127,13 +127,15 @@ export const DEFS = {
     props: {
       slots: { label: 'จำนวนช่องลูกย่อย', type: 'select', options: opts(CU_SLOT_OPTIONS_), default: 8 },
       busRating: { label: 'พิกัดบัสบาร์ L (A)', type: 'select', options: opts([63, 80, 100, 125]), default: 100 },
+      rcdSlot: { label: 'ช่องเมนกันดูด', type: 'select', default: 'no',
+        options: [{ value: 'no', label: 'ไม่มี (เมนจ่ายบัสบาร์เอง)' }, { value: 'yes', label: 'มีช่องเมนกันดูด 2 โมดูล (เมน → เมนกันดูด → บัสบาร์)' }] },
     },
     state: {},
-    box: (p) => ({ x: 0, y: 0, w: cuWidth(p.slots), h: cuHeight(p.slots) }),
+    box: (p) => ({ x: 0, y: 0, w: cuWidth(p.slots, p), h: cuHeight(p.slots) }),
     terms: (p) => {
       const k = cuBarCount(p.slots), t = [];
       for (let i = 0; i < k; i++) t.push({ id: 'N' + (i + 1), x: CU.nBarX, y: CU.nBarY0 + i * 20, kind: 'N', label: 'บาร์ N' });
-      const gx0 = cuWidth(p.slots) - 60 - 20 * (k - 1);
+      const gx0 = cuWidth(p.slots, p) - 60 - 20 * (k - 1);
       for (let i = 0; i < k; i++) t.push({ id: 'G' + (i + 1), x: gx0 + i * 20, y: CU.gBarY, kind: 'G', label: 'บาร์ G' });
       return t;
     },
@@ -332,7 +334,22 @@ export const CU = {
   nBarX: 40, nBarY0: 100, // บาร์ N แนวตั้ง
   gBarY: 60,       // บาร์ G แนวนอนด้านบน
   busY: 176,       // บัสบาร์ L ทองแดง (อยู่หลังเบรกเกอร์ เหนือราง DIN)
+  rcdMods: 2,      // ช่องเมนกันดูด (เลือกเปิดได้) 2 โมดูล อยู่ระหว่างช่องเมนกับแถวลูกย่อย
+  rcdShift: 100,   // เมื่อเปิดช่องเมนกันดูด แถวลูกย่อยเลื่อนไปทางขวา (2 โมดูล + ช่องเส้นกั้น)
 };
+// ตู้นี้เปิดช่องเมนกันดูดไหม (p = props ของตู้)
+export function hasRcdSlot(p) { return p?.rcdSlot === 'yes'; }
+// ผังช่องของตู้ตาม props: เลขช่องรวม u = 0–1 ช่องเมน, [2–3 ช่องเมนกันดูด], ที่เหลือ = ลูกย่อย
+export function cuLayout(p) {
+  const rcd = hasRcdSlot(p);
+  return {
+    rcd,
+    subStart: CU.mainMods + (rcd ? CU.rcdMods : 0),
+    rcdX0: CU.subX0,                                   // ช่องเมนกันดูดเริ่มตรงที่เดิมเป็นช่องลูกย่อยแรก
+    rcdDivX: CU.subX0 + CU.rcdMods * MOD + 20,         // เส้นกั้นระหว่างช่องเมนกันดูดกับแถวลูกย่อย
+    subX0: CU.subX0 + (rcd ? CU.rcdShift : 0),
+  };
+}
 // จำนวนช่องลูกย่อยที่ใช้ได้ (ไฟล์เก่าที่ตั้ง 14 ช่อง → 12)
 export function cuSlots(v) {
   const n = Number(v);
@@ -340,11 +357,23 @@ export function cuSlots(v) {
   return CU_SLOT_OPTIONS.reduce((b, o) => (o <= n ? o : b), CU_SLOT_OPTIONS[0]);
 }
 export function cuBarCount(slots) { return cuSlots(slots) + 2; }
-export function cuWidth(slots) { return CU.subX0 + cuSlots(slots) * MOD + 60; }
+export function cuWidth(slots, p) { return cuLayout(p).subX0 + cuSlots(slots) * MOD + 60; }
 export function cuHeight(slots) { return Math.max(400, CU.nBarY0 + 20 * cuBarCount(slots) + 40); }
-// ตำแหน่งช่อง: เลขช่องรวม u = 0–1 ช่องเมน, 2.. = ลูกย่อย (u−2 คือช่องลูกย่อยที่ u−1)
-export function cuSlotX(u) { return u < CU.mainMods ? CU.mainX0 + u * MOD : CU.subX0 + (u - CU.mainMods) * MOD; }
-export function cuZone(u) { return u < CU.mainMods ? 'main' : 'sub'; }
+// ตำแหน่งช่อง: เลขช่องรวม u = 0–1 ช่องเมน, [2–3 ช่องเมนกันดูด ถ้าเปิด], ที่เหลือ = ลูกย่อย
+// p = props ของตู้ (ไม่ส่ง = ตู้ที่ไม่มีช่องเมนกันดูด แบบเดิม)
+export function cuSlotX(u, p) {
+  const L = cuLayout(p);
+  if (u < CU.mainMods) return CU.mainX0 + u * MOD;
+  if (u < L.subStart) return L.rcdX0 + (u - CU.mainMods) * MOD;
+  return L.subX0 + (u - L.subStart) * MOD;
+}
+export function cuZone(u, p) {
+  const L = cuLayout(p);
+  return u < CU.mainMods ? 'main' : u < L.subStart ? 'rcd' : 'sub';
+}
+export function cuCap(p) { return cuSlots(p?.slots) + cuLayout(p).subStart; }
+// ช่องที่จ่ายไฟลงบัสบาร์: ช่องเมนกันดูดถ้าตู้เปิดไว้ ไม่งั้นช่องเมน
+export function cuFeedZone(p) { return hasRcdSlot(p) ? 'rcd' : 'main'; }
 // อุปกรณ์ที่ติดตั้งในช่องตู้ได้ (เฉพาะเบรกเกอร์), และโซนที่ควรอยู่
 export const CU_ALLOWED = { main_breaker: 'main', rcd_main: 'any', mcb: 'sub', rcbo: 'sub' };
 export const CU_RAIL = CU; // ชื่อเดิม (ช่วง 1–2)
@@ -371,7 +400,7 @@ export const PALETTE = [
   { type: 'junction', label: 'Junction/Wago 5 ช่อง', preset: { ways: 5 } },
   // sub = หัวข้อย่อยในกลุ่ม, badge = ป้ายเล็กที่มุมปุ่ม, tip = คำอธิบายเมื่อเอาเมาส์ชี้
   { type: 'main_breaker', label: 'เมนเบรกเกอร์ 2P · จ่ายลงบัสบาร์', sub: 'เมนของตู้ (วางช่องเมน)', badge: 'เมน', tip: 'เมนของตู้ วางในช่องเมนซ้ายสุด จ่ายไฟ L ลงบัสบาร์ให้ลูกย่อย' },
-  { type: 'rcd_main', label: 'เมนกันดูด RCD/RCBO 2P · จ่ายลงบัสบาร์', sub: 'เมนของตู้ (วางช่องเมน)', badge: 'เมน', tip: 'เมนของตู้ วางในช่องเมนซ้ายสุด จ่ายไฟ L ลงบัสบาร์ให้ลูกย่อย' },
+  { type: 'rcd_main', label: 'เมนกันดูด RCD/RCBO 2P · จ่ายลงบัสบาร์', sub: 'เมนของตู้ (วางช่องเมน)', badge: 'เมน', tip: 'เมนของตู้ วางในช่องเมนซ้ายสุด หรือในช่องเมนกันดูด (ถ้าตู้เปิดช่องนี้) จ่ายไฟ L ลงบัสบาร์ให้ลูกย่อย' },
   { type: 'mcb', label: 'ลูกย่อย MCB 1P แบบเสียบบัสบาร์', preset: { mount: 'bus' }, sub: 'ลูกย่อย (วางช่องลูกย่อย)' },
   { type: 'rcbo', label: 'ลูกย่อย RCBO 1P+N แบบเสียบบัสบาร์', preset: { mount: 'bus' }, sub: 'ลูกย่อย (วางช่องลูกย่อย)' },
   { type: 'mcb', label: 'ลูกย่อย MCB 1P แบบ 2 ขั้ว (เดินสายเอง)', preset: { mount: 'wired' }, sub: 'ลูกย่อย (วางช่องลูกย่อย)' },

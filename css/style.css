@@ -199,6 +199,7 @@ table.ls tfoot td { font-weight: 700; background: #fafbfc; }
 .cu-hole { fill: #eef1f4; stroke: #9aa5b1; stroke-width: 1.5; }
 .cu-divider { stroke: #7f8c99; stroke-width: 2; stroke-dasharray: 6 5; }
 .main-zone { fill: rgba(11, 99, 206, .06); stroke: rgba(11, 99, 206, .35); }
+.rcd-zone { fill: rgba(22, 128, 61, .07); stroke: rgba(22, 128, 61, .45); }
 .g-exit { stroke: #1f9d3a; stroke-width: 3; }
 .label-strip { fill: #fffdf3; stroke: #d6cfa8; }
 #board text.strip-txt { fill: #4a4a4a; font-size: 9px; }

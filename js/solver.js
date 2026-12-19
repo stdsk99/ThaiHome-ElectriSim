@@ -13,7 +13,7 @@
 
 import {
   DEFS, V_NOMINAL, WIRE_IZ, RHO_CU, R_LINK, R_SUPPLY_EARTH, Z_SUPPLY, LEAK_A,
-  DEFAULT_WIRE, magMultiple, meterMaxA, CU, BUS_MAINS, isPlugOn, busRating,
+  DEFAULT_WIRE, magMultiple, meterMaxA, CU, BUS_MAINS, isPlugOn, busRating, cuZone, cuFeedZone, hasRcdSlot,
 } from './catalog.js';
 
 export const key = (cid, tid) => cid + ':' + tid;
@@ -37,16 +37,17 @@ export const wireR = (w) => { const p = wireProps(w); return Math.max(1e-4, RHO_
 export const wireIz = (w) => WIRE_IZ[wireProps(w).size] ?? Infinity;
 
 // ---------- บัสบาร์ L ในตู้ (ต่ออัตโนมัติตามตำแหน่งในช่อง) ----------
-// เมน (main_breaker / rcd_main) ในช่องเมน: L ออก → บัสบาร์ · ลูกย่อยแบบเสียบในช่องลูกย่อย: บัสบาร์ → L เข้า
+// เมน (main_breaker / rcd_main) ในช่องจ่ายบัสบาร์: L ออก → บัสบาร์ · ลูกย่อยแบบเสียบในช่องลูกย่อย: บัสบาร์ → L เข้า
+// ช่องจ่ายบัสบาร์ = ช่องเมน (ตู้แบบเดิม) หรือช่องเมนกันดูด (ตู้ที่เปิดช่องเมนกันดูด: มิเตอร์ → เมน → เมนกันดูด → บัสบาร์)
 export const busKey = (cuId) => key(cuId, 'BUS');
 export function busLinks(circuit) {
   const out = [];
-  const cus = new Set(circuit.comps.filter((c) => c.type === 'consumer_unit').map((c) => c.id));
+  const cus = new Map(circuit.comps.filter((c) => c.type === 'consumer_unit').map((c) => [c.id, c.props]));
   for (const c of circuit.comps) {
     if (!c.parent || !cus.has(c.parent)) continue;
-    const main = c.slot < CU.mainMods;
-    if (main && BUS_MAINS.includes(c.type)) out.push({ a: key(c.id, 'L_out'), b: busKey(c.parent), cu: c.parent, comp: c.id, role: 'main' });
-    else if (!main && isPlugOn(c)) out.push({ a: busKey(c.parent), b: key(c.id, 'L_in'), cu: c.parent, comp: c.id, role: 'feed' });
+    const P = cus.get(c.parent), zone = cuZone(c.slot, P);
+    if (zone === cuFeedZone(P) && BUS_MAINS.includes(c.type)) out.push({ a: key(c.id, 'L_out'), b: busKey(c.parent), cu: c.parent, comp: c.id, role: 'main' });
+    else if (zone === 'sub' && isPlugOn(c)) out.push({ a: busKey(c.parent), b: key(c.id, 'L_in'), cu: c.parent, comp: c.id, role: 'feed' });
   }
   return out;
 }
@@ -437,6 +438,8 @@ export function solve(circuit, opts = {}) {
     if (mainLink) {
       const m = circuit.comps.find((c) => c.id === mainLink.comp);
       if (Number(m.props.rating) > rating) warnings.push(`${m.label}: พิกัดเมน ${m.props.rating} A มากกว่าพิกัดบัสบาร์ ${rating} A ของ ${cu.label} — บัสบาร์อาจร้อนเกินก่อนเมนตัด ควรใช้บัสบาร์พิกัดสูงกว่าเมน`);
+    } else if (hasRcdSlot(cu.props)) {
+      warnings.push(`${cu.label} เปิดช่องเมนกันดูดไว้ แต่ช่องนี้ยังว่าง — บัสบาร์ L จะไม่มีไฟ ติดตั้งเมนกันดูด (RCD/RCBO 2P) ในช่องเมนกันดูด`);
     } else if (feeds.length) {
       warnings.push(`บัสบาร์ L ใน ${cu.label} ยังไม่มีไฟเข้า — ต้องติดตั้งเมนเบรกเกอร์หรือเมนกันดูดในช่องเมน ลูกย่อยแบบเสียบบัสบาร์จึงจะมีไฟ`);
     }
@@ -525,7 +528,24 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
   const wiresAt = (k) => circuit.wires.filter((w) => key(w.from.c, w.from.t) === k || key(w.to.c, w.to.t) === k);
   for (const cu of circuit.comps.filter((c) => c.type === 'consumer_unit')) {
     const nBar = gw.dsu.find(key(cu.id, 'N1')), gBar = gw.dsu.find(key(cu.id, 'G1'));
-    const m = circuit.comps.find((c) => c.parent === cu.id && c.slot < CU.mainMods && BUS_MAINS.includes(c.type));
+    const feedZone = cuFeedZone(cu.props);
+    const m = circuit.comps.find((c) => c.parent === cu.id && cuZone(c.slot, cu.props) === feedZone && BUS_MAINS.includes(c.type));
+    // ตู้ที่มีช่องเมนกันดูด: ตรวจสายจากเมน (ช่องเมน) ไปเมนกันดูด (L ออก → L เข้า, N ออก → N เข้า) ที่ผู้ใช้เดินเอง
+    const up = feedZone === 'rcd' ? circuit.comps.find((c) => c.parent === cu.id && cuZone(c.slot, cu.props) === 'main' && BUS_MAINS.includes(c.type)) : null;
+    if (up && m) {
+      const R = (c, t) => gw.dsu.find(key(c.id, t));
+      const bad = [];
+      for (const [t1, t2, name] of [['L_out', 'L_in', 'L'], ['N_out', 'N_in', 'N']]) {
+        if (R(up, t1) === R(m, t2)) continue;
+        const other = t1 === 'L_out' ? 'N_in' : 'L_in';
+        if (R(up, t1) === R(m, other)) bad.push(`สาย ${name} ออกของ ${label(up.id)} ไปเข้าขั้ว ${other[0]} ของ ${label(m.id)} — สลับ L/N`);
+        else if (!wiresAt(key(up.id, t1)).length) bad.push(`ยังไม่ได้เดินสาย ${name} ออกของ ${label(up.id)} ไปขั้ว ${name} เข้าของ ${label(m.id)}`);
+        else bad.push(`สาย ${name} ออกของ ${label(up.id)} ไม่ได้ไปถึงขั้ว ${name} เข้าของ ${label(m.id)} — ตรวจปลายสายอีกครั้ง`);
+      }
+      if (bad.length) warnings.push(...bad.map((t) => t + ' (ตู้นี้มีช่องเมนกันดูด: ไฟต้องผ่าน เมน → เมนกันดูด → บัสบาร์)'));
+      else notes.push(`${label(up.id)} → ${label(m.id)} เดินสาย L และ N ถูกต้อง · ${label(m.id)} จ่าย L ลงบัสบาร์ให้ลูกย่อย`);
+      if (Number(m.props.rating) < Number(up.props.rating)) warnings.push(`${label(m.id)}: พิกัดเมนกันดูด ${m.props.rating} A ต่ำกว่าเมน ${up.props.rating} A ของ ${label(up.id)} — เมนกันดูดอาจรับกระแสเกินพิกัดโดยเมนไม่ตัด ควรใช้พิกัดเท่ากับหรือมากกว่าเมน`);
+    }
     if (m) {
       const nk = key(m.id, 'N_out'), r = gw.dsu.find(nk);
       const otherEnd = (w) => (key(w.from.c, w.from.t) === nk ? w.to : w.from);
@@ -540,7 +560,7 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
       if (nBar === gw.dsu.find(Nk) && r !== nBar) warnings.push(`บาร์ N ของ ${label(cu.id)} ต่อตรงจากมิเตอร์ ไม่ผ่านเมน — สาย N ต้องผ่าน N เข้า/ออกของเมนก่อนเข้าบาร์ N`);
     }
     for (const c of circuit.comps) {
-      if (c.parent !== cu.id || c.type !== 'rcbo' || !isPlugOn(c) || c.slot < CU.mainMods) continue;
+      if (c.parent !== cu.id || c.type !== 'rcbo' || !isPlugOn(c) || cuZone(c.slot, cu.props) !== 'sub') continue;
       const nk = key(c.id, 'N_in'), r = gw.dsu.find(nk);
       if (r === nBar) continue;
       if (r === gBar) warnings.push(`${label(c.id)}: ต่อ N เข้าจากบาร์ G ผิด — ต้องเดินสายจากบาร์ N`);
