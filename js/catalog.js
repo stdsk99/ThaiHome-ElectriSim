@@ -299,7 +299,7 @@ export const DEFS = {
       PF: { label: 'ตัวประกอบกำลัง PF', type: 'number', min: 0.3, max: 1, step: 0.05, default: 1 },
     },
     state: { fault: null },
-    box: () => box(100, 60),
+    box: () => ({ x: -50, y: -30, w: 100, h: 74 }), // รวมบรรทัดกำลังไฟ/กระแสใต้ภาพ
     terms: () => [
       { id: 'L', x: -20, y: -40, kind: 'L', label: 'L' },
       { id: 'N', x: 0, y: -40, kind: 'N', label: 'N' },

@@ -151,15 +151,64 @@ function drawShape(c, info, ui) {
         <text x="26" y="30" class="tiny" text-anchor="start">${esc(p.watt)}W</text></g>`;
     }
     case 'load': {
-      const k = LOAD_KINDS[p.kind] || LOAD_KINDS.general;
-      return `<rect x="-50" y="-30" width="100" height="60" rx="6" class="body load ${info?.on ? 'running' : ''}"/>
-        <text x="0" y="-6" class="small b">${esc(k.label)}</text>
-        <text x="0" y="12" class="tiny">${esc(p.W)}W PF${esc(p.PF)}</text>
-        ${info?.on ? `<text x="0" y="26" class="tiny on-txt">${fmtA(info.I)} A</text>` : ''}
+      const on = !!info?.on;
+      const cap = `${esc(p.W)}W` + (on ? ` · ${fmtA(info.I)} A` : '');
+      return `<rect x="-50" y="-30" width="100" height="74" rx="6" class="load-hit"/>
+        ${loadArt(p.kind, on)}
+        <text x="0" y="40" class="tiny load-cap ${on ? 'on-txt' : ''}">${cap}</text>
         ${faultBadge(s)}`;
     }
     default: return `<rect x="-20" y="-20" width="40" height="40" class="body"/>`;
   }
+}
+// ภาพเครื่องใช้ไฟฟ้าแบบเหมือนจริง (ใช้ทั้งบนกระดานและไอคอนในแถบอุปกรณ์) · on = กำลังทำงาน
+// พื้นที่วาด x −50…50, y −30…30 (ขั้วต่ออยู่เหนือภาพที่ y −40)
+export function loadArt(kind, on) {
+  const run = on ? 'run' : '';
+  switch (kind) {
+    case 'air': // แอร์ติดผนัง (แฟนคอยล์) + ลมเย็นออกด้านล่าง
+      return `<g class="ac ${run}">
+        <rect x="-48" y="-26" width="96" height="34" rx="9" class="ac-body"/>
+        <rect x="-42" y="-21" width="84" height="3" rx="1.5" class="ac-grill"/><rect x="-42" y="-15" width="84" height="3" rx="1.5" class="ac-grill"/>
+        <path d="M-40 2 Q0 10 40 2" class="ac-flap"/>
+        <circle cx="34" cy="-6" r="2.4" class="ac-led"/><text x="20" y="-3" class="ac-temp">${on ? '25°' : ''}</text>
+        <text x="-30" y="-3" class="ac-brand">AIR</text>
+        ${on ? `<path d="M-26 12 q-4 4 0 8 q4 4 0 8 M0 12 q-4 4 0 8 q4 4 0 8 M26 12 q-4 4 0 8 q4 4 0 8" class="ac-wind"/>` : ''}</g>`;
+    case 'heater': // เครื่องทำน้ำอุ่นติดผนัง + สายฝักบัว
+      return `<g class="wh ${run}">
+        ${on ? '<rect x="-30" y="-29" width="48" height="52" rx="10" class="wh-halo"/>' : ''}
+        <rect x="-26" y="-27" width="40" height="48" rx="7" class="wh-body"/>
+        <rect x="-19" y="-20" width="26" height="12" rx="2" class="wh-lcd"/><text x="-6" y="-11" class="wh-lcd-txt">${on ? '45°C' : '--'}</text>
+        <circle cx="-14" cy="4" r="5" class="wh-knob"/><circle cx="2" cy="4" r="5" class="wh-knob"/>
+        <circle cx="-6" cy="15" r="2" class="wh-led"/>
+        <path d="M-12 21 L-12 25 M0 21 L0 25" class="wh-pipe"/>
+        <path d="M14 8 C34 8 30 26 40 22" class="wh-hose"/>
+        <path d="M38 14 l10 -6 l3 6 l-10 6 Z" class="wh-shower"/>
+        ${on ? '<path d="M42 22 l-2 6 M46 20 l-1 6 M50 18 l0 6" class="wh-water"/>' : ''}</g>`;
+    case 'pump': // ปั๊มน้ำ: มอเตอร์ (ครีบระบายความร้อน) + หัวปั๊ม + ท่อ
+      return `<g class="pump ${run}">
+        <rect x="-44" y="16" width="70" height="6" rx="2" class="pump-base"/>
+        <rect x="-42" y="-18" width="42" height="34" rx="6" class="pump-motor"/>
+        <path d="M-36 -18 V16 M-29 -18 V16 M-22 -18 V16 M-15 -18 V16 M-8 -18 V16" class="pump-fin"/>
+        <rect x="-4" y="-12" width="8" height="22" class="pump-neck"/>
+        <circle cx="16" cy="-1" r="15" class="pump-head"/>
+        <g class="pump-imp"><path d="M16 -11 L16 9 M6 -1 L26 -1 M9 -8 L23 6 M23 -8 L9 6" class="pump-blade"/></g>
+        <circle cx="16" cy="-1" r="3" class="pump-hub"/>
+        <rect x="12" y="-26" width="8" height="10" class="pump-pipe"/><rect x="30" y="-5" width="14" height="8" class="pump-pipe"/>
+        ${on ? '<path d="M46 -1 q4 -3 0 -6 M46 3 q4 3 0 6" class="pump-water"/>' : ''}</g>`;
+    default: // โหลดทั่วไป: เครื่องใช้ไฟฟ้าทั่วไป (ปลั๊กพ่วง + ไฟสถานะ)
+      return `<g class="gen ${run}">
+        <rect x="-40" y="-24" width="80" height="42" rx="8" class="gen-body"/>
+        <circle cx="-20" cy="-3" r="10" class="gen-power"/><path d="M-20 -10 V-3 M-26 -7 A8 8 0 1 0 -14 -7" class="gen-sym"/>
+        <rect x="-2" y="-14" width="34" height="10" rx="2" class="gen-panel"/><rect x="-2" y="0" width="34" height="10" rx="2" class="gen-panel"/>
+        <circle cx="30" cy="-18" r="2.4" class="gen-led"/></g>`;
+  }
+}
+// ไอคอนในแถบอุปกรณ์ (ภาพเดียวกับบนกระดาน แบบย่อ)
+export function paletteIcon(item) {
+  if (item.type === 'load') return `<svg class="pal-ico" viewBox="-52 -34 106 66"><g class="art">${loadArt(item.preset?.kind || 'general', true)}</g></svg>`;
+  if (item.type === 'lamp') return `<svg class="pal-ico" viewBox="-30 -40 60 76"><g class="bulb lit"><path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"/><path d="M-4 8 Q-2 3 0 8 Q2 13 4 8" class="bulb-filament"/><rect x="-11" y="-34" width="22" height="22" rx="3" class="bulb-base"/></g></svg>`;
+  return null;
 }
 function faultBadge(s) {
   if (!s.fault) return '';

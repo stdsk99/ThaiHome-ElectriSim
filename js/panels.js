@@ -1,5 +1,6 @@
 // panels.js — แถบอุปกรณ์ (Palette) ด้านซ้าย และแผง Properties ด้านขวา
 import { DEFS, PALETTE, WIRE_TYPES, WIRE_SIZES, WIRE_IZ, IZ_NOTE, LOAD_KINDS, termWorld } from './catalog.js';
+import { paletteIcon } from './render.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const fmtA = (I) => (I >= 10 ? I.toFixed(1) : I.toFixed(2));
@@ -15,7 +16,7 @@ export function buildPalette(el, onPick) {
   el.innerHTML = Object.entries(groups).map(([g, items]) => `
     <div class="pal-group"><div class="pal-title">${esc(g)}</div>
       ${items.map(({ item, i }) => `<button class="pal-item" data-i="${i}" title="${esc(DEFS[item.type].name)}">
-        <span class="pal-dot t-${item.type}"></span>${esc(item.label || DEFS[item.type].name)}
+        ${paletteIcon(item) || `<span class="pal-dot t-${item.type}"></span>`}${esc(item.label || DEFS[item.type].name)}
         ${DEFS[item.type].din ? `<span class="pal-din">${DEFS[item.type].din}M</span>` : ''}</button>`).join('')}
     </div>`).join('');
   el.addEventListener('click', (e) => {

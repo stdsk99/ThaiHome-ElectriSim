@@ -243,3 +243,57 @@ table.ls td.num { text-align: right; } table.ls .muted { color: #7a8794; }
 .bus-clip-txt { font-size: 7px; font-weight: 700; fill: #5a3208; text-anchor: middle; }
 .din.plug-on { stroke: #8a5214; }
 .bus-live-txt { fill: #b9461c; font-weight: 700; }
+
+/* ---- เครื่องใช้ไฟฟ้าแบบเหมือนจริง (แอร์ / เครื่องทำน้ำอุ่น / ปั๊มน้ำ / โหลดทั่วไป) ---- */
+.load-hit { fill: transparent; stroke: none; }
+.load-cap { fill: #4b5563; }
+.pal-ico { width: 30px; height: 20px; flex: none; overflow: visible; }
+.pal-ico text { display: none; }
+/* แอร์ */
+.ac-body { fill: #fbfcfd; stroke: #9aa6b2; stroke-width: 1.4; }
+.ac-grill { fill: #e3e8ee; }
+.ac-flap { fill: none; stroke: #7d8894; stroke-width: 2.4; stroke-linecap: round; }
+.ac-led { fill: #b8c0c8; }
+.ac-temp { font-size: 8px; font-weight: 700; fill: #1e6fd9; text-anchor: middle; }
+.ac-brand { font-size: 6px; font-weight: 700; fill: #9aa6b2; text-anchor: middle; letter-spacing: 1px; }
+.ac.run .ac-led { fill: #22c55e; }
+.ac.run .ac-body { stroke: #5aa0e6; }
+.ac-wind { fill: none; stroke: #7cc4f4; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 5 4; animation: flow .6s linear infinite; }
+/* เครื่องทำน้ำอุ่น */
+.wh-body { fill: #ffffff; stroke: #9aa6b2; stroke-width: 1.4; }
+.wh-lcd { fill: #24303b; }
+.wh-lcd-txt { font-size: 7px; font-weight: 700; fill: #8a96a3; text-anchor: middle; }
+.wh-knob { fill: #e6eaee; stroke: #8a96a3; stroke-width: 1; }
+.wh-led { fill: #b8c0c8; }
+.wh-pipe { stroke: #a7b0b9; stroke-width: 3; stroke-linecap: round; }
+.wh-hose { fill: none; stroke: #b7bfc7; stroke-width: 2.6; stroke-linecap: round; }
+.wh-shower { fill: #d5dbe1; stroke: #8a96a3; stroke-width: 1; }
+.wh.run .wh-lcd-txt { fill: #ff6b3d; }
+.wh.run .wh-led { fill: #ef4444; }
+.wh.run .wh-body { stroke: #ef7f4a; }
+.wh-halo { fill: rgba(255, 120, 60, .22); filter: url(#glow); }
+.wh-water { stroke: #5fb0f0; stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 3 3; animation: flow .5s linear infinite; }
+.wh-steam { fill: none; stroke: #f59e7a; stroke-width: 1.4; stroke-linecap: round; animation: blink 1.4s ease-in-out infinite; }
+/* ปั๊มน้ำ */
+.pump-base { fill: #5d6670; }
+.pump-motor { fill: #2f6fba; stroke: #1d4f8c; stroke-width: 1.2; }
+.pump-fin { stroke: #1d4f8c; stroke-width: 1.4; }
+.pump-neck { fill: #9aa6b2; }
+.pump-head { fill: #c9d1d9; stroke: #6b7682; stroke-width: 1.4; }
+.pump-blade { stroke: #5d6670; stroke-width: 2.2; stroke-linecap: round; }
+.pump-hub { fill: #5d6670; }
+.pump-pipe { fill: #b7bfc7; stroke: #7d8894; stroke-width: 1; }
+.pump.run .pump-imp { animation: spin .5s linear infinite; transform-box: fill-box; transform-origin: center; }
+.pump.run .pump-motor { fill: #3b82d6; }
+.pump-water { fill: none; stroke: #5fb0f0; stroke-width: 1.8; stroke-linecap: round; animation: blink .8s ease-in-out infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+/* โหลดทั่วไป */
+.gen-body { fill: #f4f6f8; stroke: #8a96a3; stroke-width: 1.4; }
+.gen-power { fill: #e6eaee; stroke: #8a96a3; stroke-width: 1; }
+.gen-sym { fill: none; stroke: #6b7682; stroke-width: 1.8; stroke-linecap: round; }
+.gen-panel { fill: #dde3e9; }
+.gen-led { fill: #b8c0c8; }
+.gen.run .gen-led { fill: #22c55e; }
+.gen.run .gen-sym { stroke: #16a34a; }
+.gen.run .gen-body { stroke: #22a05a; }
+.pal-ico .ac-wind, .pal-ico .wh-water, .pal-ico .wh-steam, .pal-ico .pump-imp, .pal-ico .pump-water { animation: none; }
