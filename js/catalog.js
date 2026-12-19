@@ -269,11 +269,11 @@ export const DEFS = {
       plugPF: { label: 'PF เครื่องที่เสียบ', type: 'number', min: 0.3, max: 1, step: 0.05, default: 1 },
     },
     state: { fault: null },
-    box: () => box(60, 60),
+    box: () => box(90, 90), // ภาพขยาย 1.5 เท่า ให้สมดุลกับตู้
     terms: () => [
-      { id: 'L', x: -20, y: -40, kind: 'L', label: 'L' },
-      { id: 'N', x: 0, y: -40, kind: 'N', label: 'N' },
-      { id: 'G', x: 20, y: -40, kind: 'G', label: 'G' },
+      { id: 'L', x: -20, y: -60, kind: 'L', label: 'L' },
+      { id: 'N', x: 0, y: -60, kind: 'N', label: 'N' },
+      { id: 'G', x: 20, y: -60, kind: 'G', label: 'G' },
     ],
     links: faultLinks,
     loads: (c) => (Number(c.props.plugW) > 0 ? [{ a: 'L', b: 'N', P: Number(c.props.plugW), PF: Number(c.props.plugPF) || 1 }] : []),
@@ -283,10 +283,10 @@ export const DEFS = {
     name: 'หลอดไฟ', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'H',
     props: { watt: { label: 'กำลังไฟ (W)', type: 'number', min: 1, max: 500, step: 1, default: 18 } },
     state: {},
-    box: () => ({ x: -30, y: -36, w: 60, h: 74 }),
+    box: () => ({ x: -45, y: -56, w: 90, h: 112 }), // ภาพขยาย 1.5 เท่า
     terms: () => [
-      { id: 'L', x: -20, y: -40, kind: 'SW', label: 'L' },
-      { id: 'N', x: 20, y: -40, kind: 'N', label: 'N' },
+      { id: 'L', x: -20, y: -60, kind: 'SW', label: 'L' },
+      { id: 'N', x: 20, y: -60, kind: 'N', label: 'N' },
     ],
     links: () => [],
     loads: (c) => [{ a: 'L', b: 'N', P: Number(c.props.watt) || 0, PF: 1 }],
@@ -299,11 +299,11 @@ export const DEFS = {
       PF: { label: 'ตัวประกอบกำลัง PF', type: 'number', min: 0.3, max: 1, step: 0.05, default: 1 },
     },
     state: { fault: null },
-    box: () => ({ x: -50, y: -30, w: 100, h: 74 }), // รวมบรรทัดกำลังไฟ/กระแสใต้ภาพ
+    box: () => ({ x: -90, y: -56, w: 180, h: 132 }), // ภาพขยาย 1.8 เท่า + บรรทัดกำลังไฟ/กระแสใต้ภาพ
     terms: () => [
-      { id: 'L', x: -20, y: -40, kind: 'L', label: 'L' },
-      { id: 'N', x: 0, y: -40, kind: 'N', label: 'N' },
-      { id: 'G', x: 20, y: -40, kind: 'G', label: 'G (โครงโลหะ)' },
+      { id: 'L', x: -20, y: -60, kind: 'L', label: 'L' },
+      { id: 'N', x: 0, y: -60, kind: 'N', label: 'N' },
+      { id: 'G', x: 20, y: -60, kind: 'G', label: 'G (โครงโลหะ)' },
     ],
     links: faultLinks,
     loads: (c) => [{ a: 'L', b: 'N', P: Number(c.props.W) || 0, PF: Number(c.props.PF) || 1 }],

@@ -132,15 +132,15 @@ function drawShape(c, info, ui) {
         <text x="-20" y="5" class="tiny">1</text><text x="20" y="5" class="tiny">2</text>`;
     }
     case 'socket':
-      return `<rect x="-30" y="-30" width="60" height="60" rx="8" class="body socket"/>
+      return `<g transform="scale(1.5)"><rect x="-30" y="-30" width="60" height="60" rx="8" class="body socket"/>
         <rect x="-16" y="-8" width="6" height="14" rx="2" class="hole"/><rect x="10" y="-8" width="6" height="14" rx="2" class="hole"/>
         <circle cx="0" cy="14" r="4" class="hole"/>
-        ${Number(p.plugW) > 0 ? `<text x="0" y="-16" class="tiny ${info?.on ? 'on-txt' : ''}">${esc(p.plugW)}W</text>` : ''}
+        ${Number(p.plugW) > 0 ? `<text x="0" y="-16" class="tiny ${info?.on ? 'on-txt' : ''}">${esc(p.plugW)}W</text>` : ''}</g>
         ${faultBadge(s)}`;
     case 'lamp': {
       // หลอดไฟแบบเหมือนจริง: ขั้วเกลียด (ด้านบน ต่อสาย) + กระเปาะแก้ว + ไส้หลอด · สว่างเมื่อได้รับไฟ
       const lit = info?.on;
-      return `<g class="bulb ${lit ? 'lit' : ''}">
+      return `<g class="bulb ${lit ? 'lit' : ''}" transform="translate(0 -1) scale(1.5)">
         ${lit ? '<circle cx="0" cy="14" r="34" class="bulb-halo"/>' : ''}
         <path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"/>
         <path d="M-5 -10 L-4 8 M5 -10 L4 8" class="bulb-wire"/>
@@ -153,9 +153,9 @@ function drawShape(c, info, ui) {
     case 'load': {
       const on = !!info?.on;
       const cap = `${esc(p.W)}W` + (on ? ` · ${fmtA(info.I)} A` : '');
-      return `<rect x="-50" y="-30" width="100" height="74" rx="6" class="load-hit"/>
-        ${loadArt(p.kind, on)}
-        <text x="0" y="40" class="tiny load-cap ${on ? 'on-txt' : ''}">${cap}</text>
+      return `<rect x="-90" y="-56" width="180" height="132" rx="8" class="load-hit"/>
+        <g transform="scale(1.8)">${loadArt(p.kind, on)}</g>
+        <text x="0" y="70" class="small load-cap ${on ? 'on-txt' : ''}">${cap}</text>
         ${faultBadge(s)}`;
     }
     default: return `<rect x="-20" y="-20" width="40" height="40" class="body"/>`;
@@ -213,7 +213,7 @@ export function paletteIcon(item) {
 function faultBadge(s) {
   if (!s.fault) return '';
   const t = { shortLN: 'ช็อต L-N', shortLG: 'ช็อต L-G', leak: 'รั่ว 35mA' }[s.fault] || s.fault;
-  return `<rect x="-34" y="-50" width="68" height="16" rx="4" class="fault-badge"/><text x="0" y="-38" class="tiny fault-badge-txt">${t}</text>`;
+  return `<rect x="-34" y="-88" width="68" height="16" rx="4" class="fault-badge"/><text x="0" y="-76" class="tiny fault-badge-txt">${t}</text>`;
 }
 
 // ---------- วาดทั้งกระดาน ----------
@@ -246,7 +246,12 @@ export function renderBoard(layers, store, sim, ui) {
     for (const k of doc.comps.filter((x) => x.parent === cu.id)) {
       html += `<text x="${k.x}" y="${cu.y + CU.stripY + 15}" class="tiny b strip-txt">${esc(k.label)}</text>`;
       const name = k.props.circuit;
-      if (name) html += `<text x="${k.x}" y="${cu.y + H + 14}" transform="rotate(35 ${k.x} ${cu.y + H + 14})" class="tiny circuit-txt" text-anchor="start">${esc(name)}</text>`;
+      // ชื่อวงจร: ป้ายใต้ตู้ ตรงกับลูกย่อย มีเส้นชี้จากขอบตู้ (เอียงเพื่อไม่ทับป้ายของช่องข้างเคียง)
+      if (name) {
+        const y0 = cu.y + H, ty = y0 + 18;
+        html += `<g class="circuit-tag"><line x1="${k.x}" y1="${y0}" x2="${k.x}" y2="${y0 + 10}" class="circuit-tick"/>
+          <text x="${k.x + 2}" y="${ty}" transform="rotate(40 ${k.x + 2} ${ty})" class="circuit-txt" text-anchor="start">${esc(name)}</text></g>`;
+      }
     }
   }
   layers.comps.innerHTML = html;

@@ -179,7 +179,7 @@ function buildHouse(store) {
     cb.label = 'C' + (i + 1);
     b.seat(cb, cu, 2 + i);
 
-    const dx = cu.x + 120 + i * 150, dy = bottom + 560;
+    const dx = cu.x + 120 + i * 210, dy = bottom + 580;
     const p = { type: 'L', size: ci.size, length: ci.len };
     const laneL = bottom + 60 + i * 10, laneN = bottom + 200 + i * 10, laneG = bottom + 340 + i * 10;
     let dev;

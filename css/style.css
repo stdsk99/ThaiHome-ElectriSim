@@ -197,7 +197,8 @@ table.ls tfoot td { font-weight: 700; background: #fafbfc; }
 .g-exit { stroke: #1f9d3a; stroke-width: 3; }
 .label-strip { fill: #fffdf3; stroke: #d6cfa8; }
 #board text.strip-txt { fill: #4a4a4a; font-size: 9px; }
-#board text.circuit-txt { fill: #3a5a80; font-size: 10px; }
+#board text.circuit-txt { fill: #1f3f66; font-size: 12px; font-weight: 600; }
+.circuit-tick { stroke: #7b8ea6; stroke-width: 1.2; }
 #board text.label-in { fill: #0b3d7a; font-size: 9px; }
 .din-term { fill: #d7dce1; stroke: #aab3bd; stroke-width: .8; }
 .screw { fill: #b9c0c8; stroke: #6d7680; stroke-width: .8; }
