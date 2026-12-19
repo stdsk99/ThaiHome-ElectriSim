@@ -1,5 +1,5 @@
 // model.js — ข้อมูลแบบงานบนกระดาน (อุปกรณ์ + สายไฟ) และระบบ Undo/Redo
-import { DEFS, PALETTE, defaultProps, defaultState, CU, CU_ALLOWED, MOD, cuWidth, cuHeight, cuSlots, cuSlotX, cuZone, GRID } from './catalog.js';
+import { DEFS, PALETTE, defaultProps, defaultState, CU, CU_ALLOWED, MOD, cuWidth, cuHeight, cuSlots, cuSlotX, cuZone, GRID, BUS_MAINS, isPlugOn } from './catalog.js';
 
 export const DOC_VERSION = 1;
 
@@ -123,7 +123,7 @@ export class Store {
   // วางผิดโซน (เช่น ลูกย่อยในช่องเมน) วางได้ แต่ layoutWarnings() จะเตือน
   seatDin(c) {
     const def = DEFS[c.type];
-    delete c.parent; delete c.slot;
+    delete c.parent; delete c.slot; delete c.props._bus;
     for (const cu of this.doc.comps.filter((k) => k.type === 'consumer_unit')) {
       const cap = cuSlots(cu.props.slots) + CU.mainMods;
       if (c.y < cu.y + CU.top - 20 || c.y > cu.y + CU.bottom + 20) continue;
@@ -141,12 +141,14 @@ export class Store {
       }
       if (best === null) return { full: cu };
       this.placeInSlot(c, cu, best);
-      return { seated: cu, zone: cuZone(best), comp: c };
+      const absorbed = this.absorbMainL(c);
+      return { seated: cu, zone: cuZone(best), comp: c, absorbed };
     }
     return {};
   }
   placeInSlot(c, cu, u) {
     c.parent = cu.id; c.slot = u; c.rot = 0;
+    if (BUS_MAINS.includes(c.type)) { if (cuZone(u) === 'main') c.props._bus = true; else delete c.props._bus; }
     c.x = cu.x + cuSlotX(u) + DEFS[c.type].din * MOD / 2;
     c.y = cu.y + CU.yCenter;
   }
@@ -173,14 +175,44 @@ export class Store {
       let u = ok(k.slot) ? k.slot : null;
       if (u === null) for (let d = 1; d < cap && u === null; d++) { if (ok(k.slot + d)) u = k.slot + d; else if (ok(k.slot - d)) u = k.slot - d; }
       if (u === null || !CU_ALLOWED[k.type]) {
-        delete k.parent; delete k.slot;
+        delete k.parent; delete k.slot; delete k.props._bus;
         k.x = snap(ox + din * MOD / 2); k.y = cu.y + cuHeight(cu.props.slots) + 120; ox += din * MOD + 40;
         continue;
       }
       for (let i = 0; i < din; i++) taken[u + i] = true;
       this.placeInSlot(k, cu, u);
     }
+    for (const k of kids) if (k.parent === cu.id) this.absorbMainL(k);
   }
+  // เมนเข้าช่องเมน → ขั้ว L ออกหายไป (ต่อบัสบาร์ภายใน)
+  // ลูกย่อยแบบ 2 ขั้วในตู้เดียวกันที่เคยรับ L จากขั้วนี้ด้วยสายพ่วง (รวมที่พ่วงต่อกันเป็นทอด) → เปลี่ยนเป็นแบบเสียบบัสบาร์
+  // เพื่อให้ยังมีไฟเหมือนเดิม แล้วตัดสายที่ขั้ว L ออกของเมนและสายพ่วงเหล่านั้นออก · คืนค่า { converted:[ชื่อ], removed:จำนวนสาย }
+  absorbMainL(m) {
+    const out = { converted: [], removed: 0 };
+    if (!m?.props?._bus || !m.parent) return out;
+    const k = (e) => e.c + ':' + e.t;
+    const feed = new Set([m.id + ':L_out']);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const w of this.doc.wires) {
+        const a = k(w.from), b = k(w.to);
+        for (const [x, y, e] of [[a, b, w.to], [b, a, w.from]]) {
+          if (!feed.has(x) || feed.has(y)) continue;
+          const c = this.comp(e.c);
+          if (c && c.parent === m.parent && c.slot >= CU.mainMods && (c.type === 'mcb' || c.type === 'rcbo') && !isPlugOn(c) && e.t === 'L_in') {
+            feed.add(y); grew = true;
+            c.props.mount = 'bus'; out.converted.push(c.label);
+          }
+        }
+      }
+    }
+    const before = this.doc.wires.length;
+    this.pruneWires();
+    out.removed = before - this.doc.wires.length;
+    return out;
+  }
+
   // คำเตือนการจัดวางในตู้ (ไม่เกี่ยวกับไฟฟ้า)
   layoutWarnings() {
     const out = [];

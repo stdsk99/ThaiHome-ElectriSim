@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { solve, busKey, circuitsOf } from '../js/solver.js';
-import { defaultProps, defaultState } from '../js/catalog.js';
+import { defaultProps, defaultState, DEFS } from '../js/catalog.js';
 import { Store, emptyDoc } from '../js/model.js';
 
 function circuit() {
@@ -164,4 +164,43 @@ test('เปลี่ยนลูกย่อยเป็นแบบเสี�
   old.fillDefaults();
   assert.equal(k.props.mount, 'wired');
   assert.equal(cu.props.busRating, 100);
+});
+
+test('เมนในช่องเมน: ซ่อนขั้ว L ออก (ต่อบัสบาร์ภายใน) เหลือ N ออก · ออกนอกช่องแล้วขั้วกลับมา', () => {
+  const st = new Store(emptyDoc());
+  const cu = st.addComp('consumer_unit', 400, 200);
+  const mb = st.addComp('main_breaker', 0, 0);
+  const vis = (c) => DEFS[c.type].terms(c.props).filter((t) => !t.internal).map((t) => t.id);
+  assert.ok(vis(mb).includes('L_out'));
+  // ลูกย่อยแบบ 2 ขั้วในตู้ พ่วงสายจาก L ออกของเมน และพ่วงต่อกันอีกทอด
+  const c1 = st.addComp('mcb', cu.x + 220, cu.y + 200), c2 = st.addComp('mcb', cu.x + 260, cu.y + 200);
+  const c3 = st.addComp('mcb', 0, 900); // นอกตู้ ต่อจาก L ออกของเมนด้วย
+  st.addWire({ c: mb.id, t: 'L_out' }, { c: c1.id, t: 'L_in' }, [], { type: 'L' });
+  st.addWire({ c: c1.id, t: 'L_in' }, { c: c2.id, t: 'L_in' }, [], { type: 'L' });
+  st.addWire({ c: mb.id, t: 'L_out' }, { c: c3.id, t: 'L_in' }, [], { type: 'L' });
+  st.addWire({ c: mb.id, t: 'N_out' }, { c: cu.id, t: 'N1' }, [], { type: 'N' });
+  mb.x = cu.x + 120; mb.y = cu.y + 200;
+  const r = st.seatDin(mb);
+  assert.equal(r.zone, 'main');
+  assert.ok(!vis(mb).includes('L_out') && vis(mb).includes('N_out'));
+  assert.deepEqual(r.absorbed.converted.sort(), [c1.label, c2.label].sort());
+  assert.equal(c3.props.mount ?? 'wired', 'wired');
+  assert.equal(r.absorbed.removed, 3);
+  assert.equal(st.doc.wires.length, 1, 'เหลือสาย N ออก → บาร์ N');
+  // ลากออกนอกตู้ → ขั้ว L ออกกลับมา
+  mb.x = 0; mb.y = 900; st.seatDin(mb);
+  assert.ok(vis(mb).includes('L_out'));
+});
+
+test('เปิดไฟล์รุ่นก่อน (เมนในช่องเมน + สายพ่วง L ไปลูกย่อย): ลูกย่อยกลายเป็นแบบเสียบและยังมีไฟ', () => {
+  const st = new Store(emptyDoc());
+  const m = st.addComp('meter', 0, 0), cu = st.addComp('consumer_unit', 400, 200);
+  const mb = st.addComp('main_breaker', 0, 900), cb = st.addComp('mcb', 0, 900), ld = st.addComp('load', 0, 1200);
+  mb.parent = cu.id; mb.slot = 0; cb.parent = cu.id; cb.slot = 2; delete cb.props.mount; // ไฟล์เก่า
+  const W = (a, ta, b, tb, type = 'L') => st.addWire({ c: a.id, t: ta }, { c: b.id, t: tb }, [], { type, size: 4, length: 1 });
+  W(m, 'L_out', mb, 'L_in'); W(m, 'N_out', mb, 'N_in', 'N'); W(mb, 'L_out', cb, 'L_in');
+  W(mb, 'N_out', cu, 'N1', 'N'); W(cb, 'L_out', ld, 'L'); W(cu, 'N2', ld, 'N', 'N');
+  st.fillDefaults(); st.reflowCabinet(cu); st.pruneWires(); // เหมือน migrateDoc
+  assert.equal(cb.props.mount, 'bus');
+  assert.equal(solve(st.doc).comps[ld.id].on, true);
 });

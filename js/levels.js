@@ -103,13 +103,6 @@ function laneWire(b, from, ft, to, tt, laneY, props) {
   const a = b.T(from, ft), z = b.T(to, tt);
   return b.wire(from, ft, to, tt, props, [[a.x, laneY], [z.x, laneY]]);
 }
-// สายพ่วงไฟ L จากเมนไปลูกย่อยตัวแรก แล้วพ่วงต่อตัวถัดไป
-function busWire(b, cu, from, ft, to, props) {
-  const a = b.T(from, ft), z = b.T(to, 'L_in');
-  const pts = from.slot < 2 ? [[a.x, cu.y + 300], [z.x - 10, cu.y + 300], [z.x - 10, cu.y + 116]] : [[a.x, cu.y + 116], [z.x, cu.y + 116]];
-  return b.wire(from, ft, to, 'L_in', { type: 'L', size: 16, length: 0.5, ...props }, pts);
-}
-
 export function newSandbox(store) {
   store.replaceDoc(emptyDoc('Sandbox อิสระ', 'sandbox'));
   store.addComp('consumer_unit', 400, 200, 0, { slots: 8 });
@@ -130,9 +123,8 @@ const SETUPS = {
     buildBase(store, { slots: 4, mainProps: { rating: 40 }, wired: false });
   },
   lv2(store) {
-    const { b, cu, mb } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
-    const cb = b.add('mcb', 0, 1200, { rating: 10, curve: 'B', circuit: 'แสงสว่าง' }); b.seat(cb, cu, 2);
-    busWire(b, cu, mb, 'L_out', cb, { size: 4 });
+    const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
+    const cb = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'แสงสว่าง' }); b.seat(cb, cu, 2);
     const y0 = cu.y + cuHeight(4) + 200;
     b.add('switch1', cu.x + 140, y0, {}, { label: 'S1' });
     b.add('lamp', cu.x + 140, y0 + 180, { watt: 18 }, { label: 'H1' });
@@ -141,21 +133,17 @@ const SETUPS = {
     b.add('lamp', cu.x + 480, y0 + 180, { watt: 18 }, { label: 'H2' });
   },
   lv3(store) {
-    const { b, cu, mb } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
-    const rb = b.add('rcbo', 0, 1200, { rating: 16, sens: 30, circuit: 'เต้ารับ' }); b.seat(rb, cu, 2);
-    busWire(b, cu, mb, 'L_out', rb, { size: 4 });
+    const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
+    const rb = b.add('rcbo', 0, 1200, { mount: 'bus', rating: 16, sens: 30, circuit: 'เต้ารับ' }); b.seat(rb, cu, 2);
     const y0 = cu.y + cuHeight(4) + 220;
     b.add('socket', cu.x + 200, y0, { plugW: 0 }, { label: 'P1' });
     b.add('socket', cu.x + 440, y0, { plugW: 0 }, { label: 'P2' });
   },
   lv4(store) {
-    const { b, cu, mb } = buildBase(store, { slots: 6, mainProps: { rating: 50 } });
-    const c1 = b.add('mcb', 0, 1200, { rating: 16, curve: 'C' }); b.seat(c1, cu, 2);
-    const c2 = b.add('mcb', 0, 1200, { rating: 16, curve: 'C' }); b.seat(c2, cu, 3);
-    const r1 = b.add('rcbo', 0, 1200, { rating: 16, sens: 30 }); b.seat(r1, cu, 4);
-    busWire(b, cu, mb, 'L_out', c1, { size: 10 });
-    busWire(b, cu, c1, 'L_in', c2, { size: 10 });
-    busWire(b, cu, c2, 'L_in', r1, { size: 10 });
+    const { b, cu } = buildBase(store, { slots: 6, mainProps: { rating: 50 } });
+    const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 16, curve: 'C' }); b.seat(c1, cu, 2);
+    const c2 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 16, curve: 'C' }); b.seat(c2, cu, 3);
+    const r1 = b.add('rcbo', 0, 1200, { mount: 'bus', rating: 16, sens: 30 }); b.seat(r1, cu, 4);
     const y0 = cu.y + cuHeight(6) + 240;
     b.add('load', cu.x + 180, y0, { kind: 'heater', W: 4500, PF: 1 }, { label: 'WH1' });
     b.add('load', cu.x + 480, y0, { kind: 'air', W: 1200, PF: 0.9 }, { label: 'AC1' });
@@ -186,13 +174,10 @@ function buildHouse(store) {
     slots, cuX: 460, cuY: 220, mainType: 'rcd_main', mainProps: { kind: 'RCBO', rating: 63, sens: 30 }, meter: '30(100)A',
   });
   const bottom = cu.y + H;
-  let prev = mb, prevT = 'L_out';
   HOUSE_CIRCUITS.forEach((ci, i) => {
-    const cb = b.add('mcb', 0, 3000, { rating: ci.In, curve: ci.curve || 'C', circuit: ci.name });
+    const cb = b.add('mcb', 0, 3000, { mount: 'bus', rating: ci.In, curve: ci.curve || 'C', circuit: ci.name });
     cb.label = 'C' + (i + 1);
     b.seat(cb, cu, 2 + i);
-    busWire(b, cu, prev, prevT, cb, {});
-    prev = cb; prevT = 'L_in';
 
     const dx = cu.x + 120 + i * 150, dy = bottom + 560;
     const p = { type: 'L', size: ci.size, length: ci.len };

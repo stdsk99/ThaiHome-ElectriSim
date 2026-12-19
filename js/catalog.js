@@ -62,6 +62,15 @@ const T2P_BUS = [
   { id: 'L_out', x: -20, y: 60, kind: 'L', label: 'L ออก' },
   { id: 'N_out', x: 20, y: 60, kind: 'N', label: 'N ออก' },
 ];
+// เมน 2P ในช่องเมนของตู้: ขา L ออกต่อลงบัสบาร์ภายใน (ไม่มีขั้วให้เดินสาย) เหลือขั้ว N ออกให้เดินไปบาร์ N
+// props._bus ถูกตั้งโดย model.js ตอนติดตั้งในช่องเมน (ไม่แสดงในแผง Properties)
+const T2P_MAINBUS = [
+  { id: 'L_in', x: -20, y: -60, kind: 'L', label: 'L เข้า' },
+  { id: 'N_in', x: 20, y: -60, kind: 'N', label: 'N เข้า' },
+  { id: 'L_out', x: -20, y: 60, kind: 'L', label: 'L ออก (ลงบัสบาร์)', internal: true },
+  { id: 'N_out', x: 20, y: 60, kind: 'N', label: 'N ออก' },
+];
+const mainTerms = (p) => (p._bus ? T2P_MAINBUS : T2P);
 const MOUNT_PROP = {
   label: 'แบบการติดตั้ง', type: 'select', default: 'wired',
   options: [{ value: 'wired', label: 'แบบ 2 ขั้ว (เดินสาย L เข้าเอง)' }, { value: 'bus', label: 'แบบเสียบบัสบาร์ (รับ L จากบัสบาร์)' }],
@@ -155,7 +164,7 @@ export const DEFS = {
     name: 'เมนเบรกเกอร์ 2P', group: 'ป้องกัน & วัดค่าหน้าตู้', din: 2, prefix: 'MB',
     props: { rating: { label: 'พิกัด In (A)', type: 'select', options: opts([32, 40, 50, 63, 80, 100]), default: 50 } },
     state: { on: true, tripped: null },
-    box: () => box(80, 100), terms: () => T2P,
+    box: () => box(80, 100), terms: mainTerms,
     links: (c) => (c.state.on ? [['L_in', 'L_out'], ['N_in', 'N_out']] : []),
     loads: () => [], protect: () => ({ oc: true, rcd: false }), toggle: 'onoff',
   },
@@ -167,7 +176,7 @@ export const DEFS = {
       sens: { label: 'ความไว IΔn (mA)', type: 'select', options: opts([30, 100, 300]), default: 30 },
     },
     state: { on: true, tripped: null },
-    box: () => box(80, 100), terms: () => T2P,
+    box: () => box(80, 100), terms: mainTerms,
     links: (c) => (c.state.on ? [['L_in', 'L_out'], ['N_in', 'N_out']] : []),
     loads: () => [], protect: (c) => ({ oc: c.props.kind === 'RCBO', rcd: true }), toggle: 'onoff',
   },

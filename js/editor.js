@@ -247,7 +247,9 @@ export class Editor {
     else if (r?.notAllowed) this.hooks.status('ช่องในตู้ติดตั้งได้เฉพาะเบรกเกอร์ (เมนหรือลูกย่อย) — วาง SPD และมิเตอร์ DIN ไว้นอกตู้', 'warn');
     else if (r?.seated) {
       const c = r.comp, plug = c && isPlugOn(c), mainBus = c && BUS_MAINS.includes(c.type);
-      if (r.zone === 'main') this.hooks.status(plug ? 'ลูกย่อยแบบเสียบอยู่ในช่องเมน จะไม่ได้รับไฟจากบัสบาร์ — ควรย้ายไปช่องลูกย่อย' : mainBus ? 'ติดตั้งในช่องเมนแล้ว · L ออกจ่ายลงบัสบาร์อัตโนมัติ (สาย N ออก ต้องเดินไปบาร์ N เอง)' : 'ติดตั้งในช่องเมนแล้ว', plug ? 'warn' : undefined);
+      const ab = r.absorbed, extra = ab && (ab.converted.length || ab.removed)
+        ? ` · ตัดสายที่ขั้ว L ออกเดิม ${ab.removed} เส้น` + (ab.converted.length ? ` และเปลี่ยน ${ab.converted.join(', ')} เป็นแบบเสียบบัสบาร์ (ยังมีไฟเหมือนเดิม)` : '') : '';
+      if (r.zone === 'main') this.hooks.status(plug ? 'ลูกย่อยแบบเสียบอยู่ในช่องเมน จะไม่ได้รับไฟจากบัสบาร์ — ควรย้ายไปช่องลูกย่อย' : mainBus ? 'ติดตั้งในช่องเมนแล้ว · ขา L ออกต่อลงบัสบาร์ภายใน (สาย N ออก ต้องเดินไปบาร์ N เอง)' + extra : 'ติดตั้งในช่องเมนแล้ว', plug ? 'warn' : undefined);
       else this.hooks.status(plug ? 'เสียบบัสบาร์แล้ว · รับไฟ L จากบัสบาร์' + (c.type === 'rcbo' ? ' (เดินสาย N จากบาร์ N เข้าขั้ว N เข้าเอง)' : '') : 'ติดตั้งในช่องลูกย่อยแล้ว' + (c && (c.type === 'mcb' || c.type === 'rcbo') ? ' · แบบ 2 ขั้ว ต้องเดินสาย L เข้าเอง' : ''));
     }
   }
