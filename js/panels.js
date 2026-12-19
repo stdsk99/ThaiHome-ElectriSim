@@ -55,7 +55,12 @@ function compPanel(el, store, c, sim, act) {
 
   const propsHtml = Object.entries(def.props).map(([k, spec]) => field(spec.label, inputFor(k, spec, c.props[k]))).join('');
   const din = def.din ? `<div class="note">อุปกรณ์ราง DIN ขนาด ${def.din} โมดูล${c.parent ? ` · อยู่ในตู้ ${esc(store.comp(c.parent)?.label)} ช่อง ${c.slot + 1}–${c.slot + def.din}` : ' · ลากไปวางบนแถบรางในตู้เพื่อติดตั้ง'}</div>` : '';
-  const cuInfo = c.type === 'consumer_unit' ? `<div class="note">ช่องลูกย่อยใช้ไป ${store.usedModules(c)} จาก ${c.props.slots} ช่อง · ช่องเมน 2 โมดูลแยกด้านซ้าย · ช่องในตู้ติดตั้งได้เฉพาะเบรกเกอร์ (วางผิดโซนได้แต่โปรแกรมเตือน) · บาร์ N (แนวตั้ง) และบาร์ G (ด้านบน) แยกกัน ต่อจุด N-G เองตามระบบ TN-C-S</div>` : '';
+  const bus = info.bus;
+  const busRow = bus ? `<div class="kv"><span>บัสบาร์ L</span><b>${bus.fed ? (bus.live ? 'มีไฟ' : 'ไม่มีไฟ') : 'ยังไม่มีเมนในช่องเมน'} · ${fmtA(bus.I)} / ${bus.rating} A · ลูกย่อยแบบเสียบ ${bus.feeds.length} ตัว</b></div>` : '';
+  const cuInfo = c.type === 'consumer_unit' ? `${busRow}<div class="note">ช่องลูกย่อยใช้ไป ${store.usedModules(c)} จาก ${c.props.slots} ช่อง · ช่องเมน 2 โมดูลแยกด้านซ้าย · ช่องในตู้ติดตั้งได้เฉพาะเบรกเกอร์ (วางผิดโซนได้แต่โปรแกรมเตือน) · เมนในช่องเมนจ่าย L ลงบัสบาร์ทองแดงเอง ลูกย่อยแบบเสียบรับ L จากบัสบาร์ ส่วนสาย N ต้องเดินเอง · บาร์ N (แนวตั้ง) และบาร์ G (ด้านบน) แยกกัน ต่อจุด N-G เองตามระบบ TN-C-S</div>` : '';
+  const mountInfo = (c.type === 'mcb' || c.type === 'rcbo') ? `<div class="note">${c.props.mount === 'bus'
+    ? 'แบบเสียบบัสบาร์: ไม่มีขั้ว L เข้าให้ต่อสาย รับไฟ L จากบัสบาร์เมื่ออยู่ในช่องลูกย่อย' + (c.type === 'rcbo' ? ' · ขั้ว N เข้า ต้องเดินสายจากบาร์ N เอง' : '')
+    : 'แบบ 2 ขั้ว: ไม่ต่อบัสบาร์อัตโนมัติ ต้องเดินสาย L เข้า (และ N) เอง ใช้ฝึกต่อวงจรภายนอก วางในตู้หรือนอกตู้ก็ได้'}</div>` : '';
 
   let ctrl = '';
   if (def.toggle === 'onoff') ctrl += `<button data-act="toggle" class="btn ${s.on ? '' : 'primary'}">${s.on ? 'สับลง (OFF)' : s.tripped ? 'รีเซ็ต / สับขึ้น (ON)' : 'สับขึ้น (ON)'}</button>`;
@@ -84,7 +89,7 @@ function compPanel(el, store, c, sim, act) {
 
   el.innerHTML = `<div class="p-head"><div class="p-type">${esc(def.name)}</div>${status}</div>
     ${field('ชื่อเรียก', `<input data-label value="${esc(c.label)}" maxlength="16">`)}
-    ${propsHtml}${reading}${din}${cuInfo}${thru}${leakRow}${checkRow}${loadRows}${touchRow}
+    ${propsHtml}${reading}${din}${mountInfo}${cuInfo}${thru}${leakRow}${checkRow}${loadRows}${touchRow}
     ${ctrl ? `<div class="btn-row">${ctrl}</div>` : ''}${faults}
     <div class="btn-row foot">
       ${def.noRotate || def.din ? '' : '<button data-act="rotate" class="btn">หมุน (R)</button>'}
@@ -162,6 +167,7 @@ function boardPanel(el, store, sim) {
       <li>แคลมป์มิเตอร์ (C): คลิกสายเพื่ออ่านกระแส</li>
       <li>โวลต์มิเตอร์ (V): คลิกขั้วที่ 1 แล้วขั้วที่ 2 เพื่ออ่านแรงดัน</li>
       <li>จุดต่อ N-G (TN-C-S): เดินสายจาก N ก่อน RCD ไปบาร์ G 1 จุด</li>
+      <li>เมนในช่องเมนจ่าย L ลงบัสบาร์เอง ลูกย่อยแบบเสียบรับ L จากบัสบาร์ ส่วนสาย N ออกของเมนต้องเดินไปบาร์ N เอง</li>
     </ul>
     <div class="note small-note">* ${esc(IZ_NOTE)}</div>`;
 }

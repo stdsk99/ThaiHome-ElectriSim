@@ -233,3 +233,13 @@ table.ls td.num { text-align: right; } table.ls .muted { color: #7a8794; }
 .bulb.lit .bulb-glass { fill: #fff3a6; stroke: #e1a700; }
 .bulb.lit .bulb-filament { stroke: #ff8c00; stroke-width: 2; }
 .bulb-halo { fill: rgba(255, 214, 0, .35); filter: url(#glow); }
+
+/* ---- บัสบาร์ L ทองแดง (ตู้แบบเสียบ) ---- */
+.bus-cu { fill: #c8833a; stroke: #8a5214; stroke-width: 1; }
+.bus-fin { fill: #d9954b; stroke: #8a5214; stroke-width: .8; }
+.busbar.live .bus-cu, .busbar.live .bus-fin { fill: #e8964a; filter: drop-shadow(0 0 4px rgba(231, 76, 60, .85)); }
+.busbar.over .bus-cu { fill: #e74c3c; }
+.bus-clip { fill: #d9954b; stroke: #8a5214; stroke-width: 1; }
+.bus-clip-txt { font-size: 7px; font-weight: 700; fill: #5a3208; text-anchor: middle; }
+.din.plug-on { stroke: #8a5214; }
+.bus-live-txt { fill: #b9461c; font-weight: 700; }

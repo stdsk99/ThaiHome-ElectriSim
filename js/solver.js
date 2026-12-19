@@ -13,7 +13,7 @@
 
 import {
   DEFS, V_NOMINAL, WIRE_IZ, RHO_CU, R_LINK, R_SUPPLY_EARTH, Z_SUPPLY, LEAK_A,
-  DEFAULT_WIRE, magMultiple, meterMaxA,
+  DEFAULT_WIRE, magMultiple, meterMaxA, CU, BUS_MAINS, isPlugOn, busRating,
 } from './catalog.js';
 
 export const key = (cid, tid) => cid + ':' + tid;
@@ -35,6 +35,21 @@ class DSU {
 const wireProps = (w) => ({ ...DEFAULT_WIRE, ...(w.props || {}) });
 export const wireR = (w) => { const p = wireProps(w); return Math.max(1e-4, RHO_CU * Number(p.length) / Number(p.size)); };
 export const wireIz = (w) => (WIRE_IZ[wireProps(w).size] || [Infinity])[0];
+
+// ---------- บัสบาร์ L ในตู้ (ต่ออัตโนมัติตามตำแหน่งในช่อง) ----------
+// เมน (main_breaker / rcd_main) ในช่องเมน: L ออก → บัสบาร์ · ลูกย่อยแบบเสียบในช่องลูกย่อย: บัสบาร์ → L เข้า
+export const busKey = (cuId) => key(cuId, 'BUS');
+export function busLinks(circuit) {
+  const out = [];
+  const cus = new Set(circuit.comps.filter((c) => c.type === 'consumer_unit').map((c) => c.id));
+  for (const c of circuit.comps) {
+    if (!c.parent || !cus.has(c.parent)) continue;
+    const main = c.slot < CU.mainMods;
+    if (main && BUS_MAINS.includes(c.type)) out.push({ a: key(c.id, 'L_out'), b: busKey(c.parent), cu: c.parent, comp: c.id, role: 'main' });
+    else if (!main && isPlugOn(c)) out.push({ a: busKey(c.parent), b: key(c.id, 'L_in'), cu: c.parent, comp: c.id, role: 'feed' });
+  }
+  return out;
+}
 
 // ---------- โครงข่ายการเชื่อมต่อ (ไม่สนความต้านทาน) ----------
 function buildGraph(circuit, states, skipWires) {
@@ -66,6 +81,7 @@ function buildGraph(circuit, states, skipWires) {
       dsu.union(a, b); addAdj(a, b, { kind: 'link', comp: c.id, pole: ta });
     }
   }
+  for (const bl of busLinks(circuit)) { dsu.union(bl.a, bl.b); addAdj(bl.a, bl.b, { kind: 'bus', comp: bl.comp, cu: bl.cu }); }
   return { dsu, adj };
 }
 
@@ -152,6 +168,7 @@ function analyze(circuit, states, meter) {
     if (def.faults && view.state.fault === 'leak') add(key(c.id, 'L'), key(c.id, 'G'), V_NOMINAL / LEAK_A, { kind: 'leak', comp: c.id });
     if (def.earth) add(key(c.id, 'E'), TE, Math.max(0.1, Number(c.props.R) || 5), { kind: 'rod', comp: c.id });
   }
+  for (const bl of busLinks(circuit)) add(bl.a, bl.b, R_LINK, { kind: 'bus', comp: bl.comp, cu: bl.cu, role: bl.role });
   const fixed = new Map();
   if (meter) {
     add(TE, key(meter.id, 'N_out'), R_SUPPLY_EARTH, { kind: 'tx' });
@@ -205,6 +222,13 @@ function analyze(circuit, states, meter) {
     for (const e of elems) { if (e.a === Lk) totalI += e.I; else if (e.b === Lk) totalI -= e.I; }
   }
   return { elems, volt, devI, imbalance, totalI };
+}
+
+// y อยู่ถัดจากตัวที่ถูกสับลงในกราฟ gOff ไหม (ขั้ว L เข้าของ y ไม่มีไฟ) — ใช้ตัดสินเมื่อสองตัวดูแลสายชุดเดียวกัน
+// (เช่น เมนจ่ายผ่านบัสบาร์ให้ลูกย่อยแบบเสียบ โดยไม่มีสายพ่วงคั่นกลาง) ให้ลูกย่อยเป็นเจ้าของวงจร
+function isDownstream(gOff, y, Lk) {
+  const r = gOff.dsu.find(key(y.id, 'L_in'));
+  return r !== null && r !== gOff.dsu.find(Lk);
 }
 
 // ---------- เลือกตัวป้องกันที่อยู่ "ปลายน้ำ" สุด (ใกล้จุดเกิดเหตุ) ----------
@@ -396,6 +420,36 @@ export function solve(circuit, opts = {}) {
   const totalI = an ? Math.abs(an.totalI) : 0;
   if (live && totalI > meterMaxA(meter)) warnings.push(`กระแสรวม ${totalI.toFixed(1)} A เกินขนาดมิเตอร์ ${meter.props.rating} — ควรขอเพิ่มขนาดมิเตอร์`);
 
+  // ---- บัสบาร์ L ในตู้ ----
+  const bls = busLinks(circuit);
+  for (const cu of circuit.comps.filter((c) => c.type === 'consumer_unit')) {
+    const mine = bls.filter((b) => b.cu === cu.id);
+    const mainLink = mine.find((b) => b.role === 'main');
+    const feeds = mine.filter((b) => b.role === 'feed');
+    let I = 0;
+    for (const e of an?.elems || []) if (e.kind === 'bus' && e.cu === cu.id && e.role === 'feed') I += Math.abs(e.I);
+    if (I < 1e-6) I = 0;
+    const rating = busRating(cu);
+    const v = volt(busKey(cu.id));
+    const info = { live: v !== null && v > V_NOMINAL / 2, I, rating, fed: !!mainLink, main: mainLink?.comp || null, feeds: feeds.map((b) => b.comp) };
+    comps[cu.id] = { ...(comps[cu.id] || {}), bus: info };
+    if (I > rating) warnings.push(`บัสบาร์ L ใน ${cu.label} มีกระแส ${I.toFixed(1)} A เกินพิกัดบัสบาร์ ${rating} A`);
+    if (mainLink) {
+      const m = circuit.comps.find((c) => c.id === mainLink.comp);
+      if (Number(m.props.rating) > rating) warnings.push(`${m.label}: พิกัดเมน ${m.props.rating} A มากกว่าพิกัดบัสบาร์ ${rating} A ของ ${cu.label} — บัสบาร์อาจร้อนเกินก่อนเมนตัด ควรใช้บัสบาร์พิกัดสูงกว่าเมน`);
+    } else if (feeds.length) {
+      warnings.push(`บัสบาร์ L ใน ${cu.label} ยังไม่มีไฟเข้า — ต้องติดตั้งเมนเบรกเกอร์หรือเมนกันดูดในช่องเมน ลูกย่อยแบบเสียบบัสบาร์จึงจะมีไฟ`);
+    }
+  }
+  for (const c of circuit.comps) {
+    if (!isPlugOn(c)) continue;
+    if (!bls.some((b) => b.comp === c.id)) {
+      warnings.push(c.parent
+        ? `${c.label} เป็นลูกย่อยแบบเสียบบัสบาร์ แต่อยู่ในช่องเมน จึงไม่ได้รับไฟจากบัสบาร์ — ย้ายไปช่องลูกย่อย`
+        : `${c.label} เป็นลูกย่อยแบบเสียบบัสบาร์ แต่ยังไม่ได้ติดตั้งในตู้ จึงไม่มีไฟเข้า — ลากไปวางในช่องลูกย่อย หรือเปลี่ยนเป็นแบบ 2 ขั้ว`);
+    }
+  }
+
   // ---- Ib ≤ In ≤ Iz และระบบสายดิน ----
   if (meter) {
     const checks = designChecks(circuit, states, meter, an, kinds, warnings, notes);
@@ -435,16 +489,18 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
     const liveSet = (gr) => new Set(circuit.wires.filter((w) => gr.dsu.find(key(w.from.c, w.from.t)) === gr.dsu.find(Lk)).map((w) => w.id));
     const all = liveSet(gb);
     const ocs = circuit.comps.filter((c) => prot(c, base[c.id]).oc);
-    const W = new Map();
+    const W = new Map(), G = new Map();
     for (const c of ocs) {
-      const off = liveSet(buildGraph(circuit, { ...base, [c.id]: { ...base[c.id], on: false } }));
+      const gOff = buildGraph(circuit, { ...base, [c.id]: { ...base[c.id], on: false } });
+      G.set(c.id, gOff);
+      const off = liveSet(gOff);
       W.set(c.id, new Set([...all].filter((id) => !off.has(id))));
     }
     for (const c of ocs) {
       const wc = W.get(c.id), mine = new Set(wc);
       for (const d of ocs) {
         const wd = W.get(d.id);
-        if (d !== c && wd.size && wd.size < wc.size && [...wd].every((id) => wc.has(id))) wd.forEach((id) => mine.delete(id));
+        if (d !== c && wd.size && [...wd].every((id) => wc.has(id)) && (wd.size < wc.size || isDownstream(G.get(c.id), d, Lk))) wd.forEach((id) => mine.delete(id));
       }
       // สายพ่วงภายในตู้ (ปลายทั้งสองอยู่ในตู้) ถือเป็นบัสบาร์ ไม่นับในการตรวจ Ib ≤ In ≤ Iz (ยังคิดความร้อนตามปกติ)
       const ws = circuit.wires.filter((w) => mine.has(w.id) && !(inCab(w.from.c) && inCab(w.to.c)));
@@ -454,6 +510,42 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
       const Ib = an?.devI[c.id] || 0;
       checks[c.id] = { Ib, In, Iz, ok: Ib <= In && In <= Iz, wires: ws.map((w) => w.id) };
       if (In > Iz) warnings.push(`${label(c.id)}: พิกัด In ${In} A มากกว่า Iz ของสาย ≈ ${Iz} A (ไม่ผ่าน Ib ≤ In ≤ Iz) — สายจะร้อนเกินก่อนเบรกเกอร์ตัด ควรลดขนาดเบรกเกอร์หรือเพิ่มขนาดสาย`);
+    }
+  }
+
+  // ---- สาย N ของเมน → บาร์ N และ N เข้าของ RCBO แบบเสียบ (เดินสายเอง) ----
+  // ตรวจจากการเดินสายล้วน ๆ: ปลดอุปกรณ์ป้องกันและสวิตช์ทุกตัว เหลือแค่สาย บาร์ในตู้ และตัวแยกสาย
+  const open = {};
+  for (const c of circuit.comps) {
+    const s = { ...(base[c.id] || {}) };
+    if ('on' in s || DEFS[c.type]?.toggle === 'onoff') s.on = false;
+    open[c.id] = s;
+  }
+  const gw = buildGraph(circuit, open);
+  const wiresAt = (k) => circuit.wires.filter((w) => key(w.from.c, w.from.t) === k || key(w.to.c, w.to.t) === k);
+  for (const cu of circuit.comps.filter((c) => c.type === 'consumer_unit')) {
+    const nBar = gw.dsu.find(key(cu.id, 'N1')), gBar = gw.dsu.find(key(cu.id, 'G1'));
+    const m = circuit.comps.find((c) => c.parent === cu.id && c.slot < CU.mainMods && BUS_MAINS.includes(c.type));
+    if (m) {
+      const nk = key(m.id, 'N_out'), r = gw.dsu.find(nk);
+      const otherEnd = (w) => (key(w.from.c, w.from.t) === nk ? w.to : w.from);
+      const toG = wiresAt(nk).some((w) => { const e = otherEnd(w); return e.c === cu.id && e.t.startsWith('G'); });
+      if (toG) warnings.push(`${label(m.id)}: ต่อ N ออกเข้าบาร์ G ผิด — ต้องเดินสาย N ออกของเมนไปบาร์ N (จุดต่อ N-G ทำแยกด้วยสายเส้นเดียว)`);
+      else if (r === nBar) {
+        if (wiresAt(nk).some((w) => w.props?.type && w.props.type !== 'N')) warnings.push(`${label(m.id)}: สายจาก N ออกไปบาร์ N ควรใช้สายสีฟ้า (N) ตามมาตรฐาน`);
+        else notes.push(`${label(m.id)} ต่อ N ออกเข้าบาร์ N ถูกต้อง` + (circuit.comps.some((k) => k.parent === cu.id && isPlugOn(k)) ? ' · L ออกจ่ายลงบัสบาร์ให้ลูกย่อยแบบเสียบแล้ว' : ''));
+      } else if (r === gBar) warnings.push(`${label(m.id)}: ต่อ N ออกเข้าบาร์ G ผิด — ต้องเดินสาย N ออกของเมนไปบาร์ N`);
+      else if (!wiresAt(nk).length) warnings.push(`${label(m.id)}: ยังไม่ได้เดินสาย N ออกของเมนไปบาร์ N ของ ${label(cu.id)} — วงจรย่อยจะไม่มีทางไฟกลับ`);
+      else warnings.push(`${label(m.id)}: สาย N ออกของเมนไม่ได้ไปถึงบาร์ N ของ ${label(cu.id)} — ตรวจปลายสายอีกครั้ง`);
+      if (nBar === gw.dsu.find(Nk) && r !== nBar) warnings.push(`บาร์ N ของ ${label(cu.id)} ต่อตรงจากมิเตอร์ ไม่ผ่านเมน — สาย N ต้องผ่าน N เข้า/ออกของเมนก่อนเข้าบาร์ N`);
+    }
+    for (const c of circuit.comps) {
+      if (c.parent !== cu.id || c.type !== 'rcbo' || !isPlugOn(c) || c.slot < CU.mainMods) continue;
+      const nk = key(c.id, 'N_in'), r = gw.dsu.find(nk);
+      if (r === nBar) continue;
+      if (r === gBar) warnings.push(`${label(c.id)}: ต่อ N เข้าจากบาร์ G ผิด — ต้องเดินสายจากบาร์ N`);
+      else if (!wiresAt(nk).length) warnings.push(`${label(c.id)}: ยังไม่ได้เดินสาย N จากบาร์ N เข้าขั้ว N เข้า — RCBO แบบเสียบรับเฉพาะ L จากบัสบาร์`);
+      else warnings.push(`${label(c.id)}: สาย N เข้าไม่ได้มาจากบาร์ N ของ ${label(cu.id)}`);
     }
   }
 
@@ -523,16 +615,18 @@ export function circuitsOf(circuit) {
   }).map((c) => c.id));
   const all = loadsLive(gb);
   const devs = circuit.comps.filter((c) => { const p = prot(c, base[c.id]); return p.oc || p.rcd; });
-  const S = new Map();
+  const S = new Map(), G = new Map();
   for (const d of devs) {
-    const off = loadsLive(buildGraph(circuit, { ...base, [d.id]: { ...base[d.id], on: false } }));
+    const gOff = buildGraph(circuit, { ...base, [d.id]: { ...base[d.id], on: false } });
+    G.set(d.id, gOff);
+    const off = loadsLive(gOff);
     S.set(d.id, new Set([...all].filter((id) => !off.has(id))));
   }
   for (const d of devs) {
     const sd = S.get(d.id), mine = new Set(sd);
     for (const e of devs) {
       const se = S.get(e.id);
-      if (e !== d && se.size && se.size < sd.size && [...se].every((id) => sd.has(id))) se.forEach((id) => mine.delete(id));
+      if (e !== d && se.size && [...se].every((id) => sd.has(id)) && (se.size < sd.size || isDownstream(G.get(d.id), e, Lk))) se.forEach((id) => mine.delete(id));
     }
     out[d.id] = { all: [...sd], loads: [...mine] };
   }

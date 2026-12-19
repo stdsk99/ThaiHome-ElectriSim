@@ -20,6 +20,7 @@ if (saved) {
 
 // เปิดงานรุ่นเก่า (ช่วง 1–2): จัดอุปกรณ์ในตู้ตามผังใหม่ และตัดสายที่ขั้วหายไป
 function migrateDoc() {
+  store.fillDefaults();
   for (const cu of store.doc.comps.filter((c) => c.type === 'consumer_unit')) store.reflowCabinet(cu);
   store.pruneWires();
 }
@@ -170,6 +171,7 @@ const actions = {
     if (c.type === 'load' && k === 'kind') { c.props.W = LOAD_KINDS[v].W; c.props.PF = LOAD_KINDS[v].PF; }
     if (c.type === 'consumer_unit' && k === 'slots') { store.reflowCabinet(c); store.pruneWires(); }
     if (c.type === 'junction' && k === 'ways') store.pruneWires();
+    if (k === 'mount') store.pruneWires(); // เปลี่ยนเป็นแบบเสียบบัสบาร์ → ตัดสายที่ขั้ว L เข้าเดิม
     refresh();
   },
   setState(c, patch) { store.record(); c.state = { ...c.state, ...patch }; refresh(); },

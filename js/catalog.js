@@ -51,6 +51,21 @@ const T2P = [
   { id: 'L_out', x: -20, y: 60, kind: 'L', label: 'L ออก' },
   { id: 'N_out', x: 20, y: 60, kind: 'N', label: 'N ออก' },
 ];
+// ลูกย่อยแบบเสียบบัสบาร์: ขั้ว L เข้า อยู่ภายใน (internal) รับไฟจากบัสบาร์ L ในตู้ ไม่มีจุดให้ต่อสาย
+const T1P_BUS = [
+  { id: 'L_in', x: 0, y: -60, kind: 'L', label: 'L เข้า (จากบัสบาร์)', internal: true },
+  { id: 'L_out', x: 0, y: 60, kind: 'L', label: 'L ออก' },
+];
+const T2P_BUS = [
+  { id: 'L_in', x: -20, y: -60, kind: 'L', label: 'L เข้า (จากบัสบาร์)', internal: true },
+  { id: 'N_in', x: 20, y: -60, kind: 'N', label: 'N เข้า (เดินสายจากบาร์ N)' },
+  { id: 'L_out', x: -20, y: 60, kind: 'L', label: 'L ออก' },
+  { id: 'N_out', x: 20, y: 60, kind: 'N', label: 'N ออก' },
+];
+const MOUNT_PROP = {
+  label: 'แบบการติดตั้ง', type: 'select', default: 'wired',
+  options: [{ value: 'wired', label: 'แบบ 2 ขั้ว (เดินสาย L เข้าเอง)' }, { value: 'bus', label: 'แบบเสียบบัสบาร์ (รับ L จากบัสบาร์)' }],
+};
 const box = (w, h) => ({ x: -w / 2, y: -h / 2, w, h });
 
 // ไฟรั่ว/ลัดวงจร เก็บใน state.fault (กดปุ่มในแผง Properties): shortLN, shortLG, leak (35 mA L→G)
@@ -98,7 +113,10 @@ export const DEFS = {
   consumer_unit: {
     name: 'ตู้ Consumer Unit (ราง DIN)', group: 'แหล่งจ่าย & โครงสร้าง', din: 0, prefix: 'CU',
     anchor: 'topleft', noRotate: true,
-    props: { slots: { label: 'จำนวนช่องลูกย่อย', type: 'select', options: opts(CU_SLOT_OPTIONS_), default: 8 } },
+    props: {
+      slots: { label: 'จำนวนช่องลูกย่อย', type: 'select', options: opts(CU_SLOT_OPTIONS_), default: 8 },
+      busRating: { label: 'พิกัดบัสบาร์ L (A)', type: 'select', options: opts([63, 80, 100, 125]), default: 100 },
+    },
     state: {},
     box: (p) => ({ x: 0, y: 0, w: cuWidth(p.slots), h: cuHeight(p.slots) }),
     terms: (p) => {
@@ -156,24 +174,26 @@ export const DEFS = {
   mcb: {
     name: 'ลูกย่อย MCB 1P', group: 'ป้องกัน & วัดค่าหน้าตู้', din: 1, prefix: 'CB',
     props: {
+      mount: MOUNT_PROP,
       rating: { label: 'พิกัด In (A)', type: 'select', options: opts([6, 10, 16, 20, 25, 32, 40]), default: 16 },
       curve: { label: 'Curve', type: 'select', options: opts(['B', 'C']), default: 'C' },
       circuit: { label: 'ชื่อวงจร', type: 'text', default: '' },
     },
     state: { on: true, tripped: null },
-    box: () => box(40, 100), terms: () => T1P,
+    box: () => box(40, 100), terms: (p) => (p.mount === 'bus' ? T1P_BUS : T1P),
     links: (c) => (c.state.on ? [['L_in', 'L_out']] : []),
     loads: () => [], protect: () => ({ oc: true, rcd: false }), toggle: 'onoff',
   },
   rcbo: {
     name: 'ลูกย่อย RCBO 1P+N', group: 'ป้องกัน & วัดค่าหน้าตู้', din: 2, prefix: 'RB',
     props: {
+      mount: MOUNT_PROP,
       rating: { label: 'พิกัด In (A)', type: 'select', options: opts([10, 16, 20, 25, 32, 40]), default: 16 },
       sens: { label: 'ความไว IΔn (mA)', type: 'select', options: opts([10, 30]), default: 30 },
       circuit: { label: 'ชื่อวงจร', type: 'text', default: '' },
     },
     state: { on: true, tripped: null },
-    box: () => box(80, 100), terms: () => T2P,
+    box: () => box(80, 100), terms: (p) => (p.mount === 'bus' ? T2P_BUS : T2P),
     links: (c) => (c.state.on ? [['L_in', 'L_out'], ['N_in', 'N_out']] : []),
     loads: () => [], protect: () => ({ oc: true, rcd: true }), toggle: 'onoff',
   },
@@ -300,6 +320,7 @@ export const CU = {
   stripY: 290,     // แถบป้ายวงจรใต้ลูกย่อย
   nBarX: 40, nBarY0: 100, // บาร์ N แนวตั้ง
   gBarY: 60,       // บาร์ G แนวนอนด้านบน
+  busY: 176,       // บัสบาร์ L ทองแดง (อยู่หลังเบรกเกอร์ เหนือราง DIN)
 };
 // จำนวนช่องลูกย่อยที่ใช้ได้ (ไฟล์เก่าที่ตั้ง 14 ช่อง → 12)
 export function cuSlots(v) {
@@ -316,6 +337,12 @@ export function cuZone(u) { return u < CU.mainMods ? 'main' : 'sub'; }
 // อุปกรณ์ที่ติดตั้งในช่องตู้ได้ (เฉพาะเบรกเกอร์), และโซนที่ควรอยู่
 export const CU_ALLOWED = { main_breaker: 'main', rcd_main: 'any', mcb: 'sub', rcbo: 'sub' };
 export const CU_RAIL = CU; // ชื่อเดิม (ช่วง 1–2)
+// บัสบาร์ L: เมนในช่องเมนจ่าย L ลงบัสบาร์เอง · ลูกย่อยแบบเสียบ (mount = 'bus') ในช่องลูกย่อยรับ L จากบัสบาร์
+export const BUS_MAINS = ['main_breaker', 'rcd_main'];
+export function isPlugOn(c) { return (c.type === 'mcb' || c.type === 'rcbo') && c.props?.mount === 'bus'; }
+export function busRating(cu) { return Number(cu.props?.busRating) || 100; }
+// ขั้วที่ผู้ใช้ต่อสายได้ (ไม่รวมขั้วภายใน)
+export function wireableTerms(c) { return DEFS[c.type].terms(c.props).filter((t) => !t.internal); }
 
 // ค่าเริ่มต้นของ props / state ของอุปกรณ์ชนิดหนึ่ง
 export function defaultProps(type) {
@@ -331,7 +358,12 @@ export const PALETTE = [
   { type: 'meter' }, { type: 'earth_rod' }, { type: 'consumer_unit' },
   { type: 'junction', label: 'Junction/Wago 3 ช่อง', preset: { ways: 3 } },
   { type: 'junction', label: 'Junction/Wago 5 ช่อง', preset: { ways: 5 } },
-  { type: 'main_breaker' }, { type: 'rcd_main' }, { type: 'mcb' }, { type: 'rcbo' }, { type: 'spd' },
+  { type: 'main_breaker' }, { type: 'rcd_main' },
+  { type: 'mcb', label: 'ลูกย่อย MCB 1P แบบเสียบบัสบาร์', preset: { mount: 'bus' } },
+  { type: 'rcbo', label: 'ลูกย่อย RCBO 1P+N แบบเสียบบัสบาร์', preset: { mount: 'bus' } },
+  { type: 'mcb', label: 'ลูกย่อย MCB 1P แบบ 2 ขั้ว (เดินสายเอง)', preset: { mount: 'wired' } },
+  { type: 'rcbo', label: 'ลูกย่อย RCBO 1P+N แบบ 2 ขั้ว (เดินสายเอง)', preset: { mount: 'wired' } },
+  { type: 'spd' },
   { type: 'voltmeter' }, { type: 'ammeter' },
   { type: 'switch1' }, { type: 'switch2' }, { type: 'socket' }, { type: 'lamp' },
   { type: 'load', label: 'แอร์', preset: { kind: 'air', W: 1200, PF: 0.9 } },

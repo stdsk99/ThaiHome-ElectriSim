@@ -1,5 +1,5 @@
 // render.js — วาดกระดาน CAD ด้วย SVG (อุปกรณ์ สายไฟ ขั้วต่อ และสิ่งที่กำลังวาด)
-import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount } from './catalog.js';
+import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount, isPlugOn, busRating } from './catalog.js';
 import { key } from './solver.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -35,11 +35,16 @@ function lever(on, tripped, x = 0) {
 // หน้าอุปกรณ์ราง DIN แบบเหมือนจริง: บล็อกขั้วสกรูบน/ล่าง ป้ายพิกัด ป้ายชื่อด้านใน (ไม่ทับขั้ว)
 function dinBody(w, title, sub, c, opts = {}) {
   const xs = opts.screws || (w >= 80 ? [-20, 20] : [0]);
-  const screws = (y) => xs.map((x) => `<circle cx="${x}" cy="${y}" r="3.6" class="screw"/><line x1="${x - 2.5}" y1="${y}" x2="${x + 2.5}" y2="${y}" class="screw-slot"/>`).join('');
+  const screw = (x, y) => `<circle cx="${x}" cy="${y}" r="3.6" class="screw"/><line x1="${x - 2.5}" y1="${y}" x2="${x + 2.5}" y2="${y}" class="screw-slot"/>`;
+  const screws = (y) => xs.map((x) => screw(x, y)).join('');
   const bottomScrews = opts.noBottom ? '' : `<rect x="${-w / 2 + 2}" y="38" width="${w - 4}" height="11" rx="2" class="din-term"/>${screws(44)}`;
   const trip = c.state?.tripped;
-  return `<rect x="${-w / 2}" y="-50" width="${w}" height="100" rx="5" class="din"/>
-    <rect x="${-w / 2 + 2}" y="-49" width="${w - 4}" height="11" rx="2" class="din-term"/>${screws(-44)}${bottomScrews}
+  // แบบเสียบบัสบาร์: ด้าน L บนเป็นปากคีบทองแดงเสียบบัสบาร์ (ไม่มีสกรูให้ต่อสาย)
+  const busX = opts.busX;
+  const topScrews = xs.filter((x) => x !== busX).map((x) => screw(x, -44)).join('');
+  const clip = busX === undefined ? '' : `<rect x="${busX - 8}" y="-49" width="16" height="11" rx="2" class="bus-clip"/><text x="${busX}" y="-41" class="bus-clip-txt">BUS</text>`;
+  return `<rect x="${-w / 2}" y="-50" width="${w}" height="100" rx="5" class="din ${busX === undefined ? '' : 'plug-on'}"/>
+    <rect x="${-w / 2 + 2}" y="-49" width="${w - 4}" height="11" rx="2" class="din-term"/>${topScrews}${clip}${bottomScrews}
     <text x="0" y="-26" class="tiny b">${esc(title)}</text>
     <text x="0" y="27" class="tiny ${trip ? 'trip-txt' : ''}">${esc(trip ? 'TRIP' : sub)}</text>
     <text x="0" y="36" class="tiny b label-in">${esc(c.label)}</text>
@@ -70,6 +75,8 @@ function drawShape(c, info, ui) {
         if (i) ticks += `<line x1="${x}" y1="${CU.top}" x2="${x}" y2="${CU.bottom}" class="slot-line"/>`;
       }
       const used = ui.usedModules(c);
+      const bus = info?.bus, bx0 = CU.mainX0 + MOD, bx1 = CU.subX0 + subW - 4;
+      const busTxt = `บัสบาร์ L ${busRating(c)}A` + (bus?.I ? ` · ${fmtA(bus.I)} A` : '');
       const hole = (x, y) => `<circle cx="${x}" cy="${y}" r="6" class="cu-hole"/>`;
       return `<rect x="0" y="0" width="${W}" height="${H}" rx="14" class="cu"/>
         ${hole(22, 22)}${hole(W - 22, 22)}${hole(22, H - 22)}${hole(W - 22, H - 22)}
@@ -85,9 +92,13 @@ function drawShape(c, info, ui) {
         <line x1="${CU.divX}" y1="${CU.top - 16}" x2="${CU.divX}" y2="${CU.bottom + 16}" class="cu-divider"/>
         <rect x="${CU.subX0}" y="${CU.top}" width="${subW}" height="${CU.bottom - CU.top}" class="rail-zone"/>
         <rect x="${CU.mainX0 - 8}" y="${CU.yCenter - 8}" width="${CU.subX0 + subW + 8 - CU.mainX0 + 8}" height="16" class="rail"/>
+        <g class="busbar ${bus?.live ? 'live' : ''} ${bus && bus.I > bus.rating ? 'over' : ''}">
+          <rect x="${bx0}" y="${CU.busY - 5}" width="${bx1 - bx0}" height="10" rx="2" class="bus-cu"/>
+          ${Array.from({ length: n }, (_, i) => `<rect x="${CU.subX0 + i * MOD + 16}" y="${CU.busY - 9}" width="8" height="18" rx="1" class="bus-fin"/>`).join('')}
+        </g>
         ${ticks}
         <rect x="${CU.mainX0 - 4}" y="${CU.stripY}" width="${CU.subX0 + subW - CU.mainX0 + 4}" height="22" rx="3" class="label-strip"/>
-        <text x="40" y="${H - 16}" class="small b" text-anchor="start">ตู้ Consumer Unit · ลูกย่อย ${n} ช่อง</text>
+        <text x="40" y="${H - 16}" class="small b" text-anchor="start">ตู้ Consumer Unit · ลูกย่อย ${n} ช่อง · <tspan class="${bus?.live ? 'bus-live-txt' : 'muted'} ${bus && bus.I > bus.rating ? 'warn-txt' : ''}">${busTxt}</tspan></text>
         <text x="${W - 40}" y="${H - 16}" class="small ${used > n ? 'warn-txt' : 'muted'}" text-anchor="end">ใช้ ${used}/${n} ช่อง</text>`;
     }
     case 'junction': {
@@ -100,9 +111,9 @@ function drawShape(c, info, ui) {
     case 'rcd_main':
       return dinBody(80, `${p.kind} ${p.rating}A`, `${p.sens}mA 2P`, c, { heat: ui.heat?.[c.id] }) + `<rect x="12" y="-14" width="18" height="12" rx="2" class="test-btn"/><text x="21" y="-5" class="tiny">T</text>` + lever(s.on, s.tripped, -14);
     case 'mcb':
-      return dinBody(40, `${p.curve}${p.rating}`, 'MCB', c, { heat: ui.heat?.[c.id] }) + lever(s.on, s.tripped);
+      return dinBody(40, `${p.curve}${p.rating}`, 'MCB', c, { heat: ui.heat?.[c.id], busX: isPlugOn(c) ? 0 : undefined }) + lever(s.on, s.tripped);
     case 'rcbo':
-      return dinBody(80, `RCBO ${p.rating}A`, `${p.sens}mA 1P+N`, c, { heat: ui.heat?.[c.id] }) + `<rect x="12" y="-14" width="18" height="12" rx="2" class="test-btn"/><text x="21" y="-5" class="tiny">T</text>` + lever(s.on, s.tripped, -14);
+      return dinBody(80, `RCBO ${p.rating}A`, `${p.sens}mA 1P+N`, c, { heat: ui.heat?.[c.id], busX: isPlugOn(c) ? -20 : undefined }) + `<rect x="12" y="-14" width="18" height="12" rx="2" class="test-btn"/><text x="21" y="-5" class="tiny">T</text>` + lever(s.on, s.tripped, -14);
     case 'spd':
       return dinBody(80, 'SPD', '1P+N', c, { screws: [-20, 20], noBottom: false }) + `<rect x="-22" y="-14" width="44" height="28" rx="3" class="spd-win"/><text x="0" y="5" class="tiny b">OK</text>`;
     case 'voltmeter':
@@ -217,6 +228,7 @@ export function renderBoard(layers, store, sim, ui) {
   for (const c of doc.comps) {
     const def = DEFS[c.type]; if (!def) continue;
     for (const t of def.terms(c.props)) {
+      if (t.internal) continue; // ขั้วภายใน (L เข้าของลูกย่อยแบบเสียบ) ไม่มีจุดให้ต่อสาย
       const [rx, ry] = rotatePt(t.x, t.y, c.rot || 0);
       const pot = sim?.terminals[key(c.id, t.id)] || '';
       html += `<circle cx="${c.x + rx}" cy="${c.y + ry}" r="5.5" class="term k-${t.kind} p-${pot}" data-term="${esc(c.id)}|${esc(t.id)}"><title>${esc(c.label)} · ${esc(t.label)}</title></circle>`;

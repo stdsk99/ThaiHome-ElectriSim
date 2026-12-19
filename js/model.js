@@ -103,9 +103,19 @@ export class Store {
   }
 
   // ลบสายที่ขั้วปลายทางหายไป (เช่น ลดจำนวนช่อง Junction / ตู้)
+  // ขั้วภายใน (เช่น L เข้าของลูกย่อยแบบเสียบบัสบาร์) ต่อสายไม่ได้ จึงตัดสายที่เคยต่อไว้ออกด้วย
   pruneWires() {
-    const ok = (e) => { const c = this.comp(e.c); return c && DEFS[c.type].terms(c.props).some((t) => t.id === e.t); };
+    const ok = (e) => { const c = this.comp(e.c); return c && DEFS[c.type].terms(c.props).some((t) => t.id === e.t && !t.internal); };
     this.doc.wires = this.doc.wires.filter((w) => ok(w.from) && ok(w.to));
+  }
+
+  // ไฟล์รุ่นเก่า: เติมค่าที่ยังไม่มี (เช่น แบบการติดตั้งลูกย่อย, พิกัดบัสบาร์) ด้วยค่าเริ่มต้น
+  fillDefaults() {
+    for (const c of this.doc.comps) {
+      const def = DEFS[c.type]; if (!def) continue;
+      c.props ||= {};
+      for (const [k, spec] of Object.entries(def.props)) if (c.props[k] === undefined) c.props[k] = spec.default;
+    }
   }
 
   // ---------- ราง DIN ในตู้ Consumer Unit ----------
@@ -131,7 +141,7 @@ export class Store {
       }
       if (best === null) return { full: cu };
       this.placeInSlot(c, cu, best);
-      return { seated: cu, zone: cuZone(best) };
+      return { seated: cu, zone: cuZone(best), comp: c };
     }
     return {};
   }

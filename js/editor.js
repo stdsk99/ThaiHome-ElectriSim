@@ -2,7 +2,7 @@
 // คลิกขั้ว → คลิกจุดหักมุม (หักฉาก 90°) → คลิกขั้วปลาย = เดินสาย
 // คีย์ลัด: Esc ยกเลิก, Backspace ลบมุมล่าสุด, R หมุน, Delete ลบ, Space+ลาก เลื่อนกระดาน,
 //          Scroll ซูม, Ctrl+Z ย้อนกลับ, Ctrl+Y ทำซ้ำ, ดับเบิลคลิกอุปกรณ์ = สับ/เปิด-ปิด
-import { DEFS, GRID, termWorld, suggestWireType } from './catalog.js';
+import { DEFS, GRID, termWorld, suggestWireType, isPlugOn, BUS_MAINS } from './catalog.js';
 import { snap } from './model.js';
 
 export class Editor {
@@ -245,7 +245,11 @@ export class Editor {
   reportSeat(r) {
     if (r?.full) this.hooks.status('ตู้นี้ไม่มีช่องว่างพอสำหรับอุปกรณ์นี้ — เพิ่มจำนวนช่องตู้ หรือย้ายอุปกรณ์อื่นออกก่อน', 'warn');
     else if (r?.notAllowed) this.hooks.status('ช่องในตู้ติดตั้งได้เฉพาะเบรกเกอร์ (เมนหรือลูกย่อย) — วาง SPD และมิเตอร์ DIN ไว้นอกตู้', 'warn');
-    else if (r?.seated) this.hooks.status(r.zone === 'main' ? 'ติดตั้งในช่องเมนแล้ว' : 'ติดตั้งในช่องลูกย่อยแล้ว');
+    else if (r?.seated) {
+      const c = r.comp, plug = c && isPlugOn(c), mainBus = c && BUS_MAINS.includes(c.type);
+      if (r.zone === 'main') this.hooks.status(plug ? 'ลูกย่อยแบบเสียบอยู่ในช่องเมน จะไม่ได้รับไฟจากบัสบาร์ — ควรย้ายไปช่องลูกย่อย' : mainBus ? 'ติดตั้งในช่องเมนแล้ว · L ออกจ่ายลงบัสบาร์อัตโนมัติ (สาย N ออก ต้องเดินไปบาร์ N เอง)' : 'ติดตั้งในช่องเมนแล้ว', plug ? 'warn' : undefined);
+      else this.hooks.status(plug ? 'เสียบบัสบาร์แล้ว · รับไฟ L จากบัสบาร์' + (c.type === 'rcbo' ? ' (เดินสาย N จากบาร์ N เข้าขั้ว N เข้าเอง)' : '') : 'ติดตั้งในช่องลูกย่อยแล้ว' + (c && (c.type === 'mcb' || c.type === 'rcbo') ? ' · แบบ 2 ขั้ว ต้องเดินสาย L เข้าเอง' : ''));
+    }
   }
 }
 
