@@ -1,7 +1,9 @@
 // editor.js — การควบคุมด้วยเมาส์และคีย์บอร์ดบนกระดาน CAD
 // คลิกขั้ว → คลิกจุดหักมุม (หักฉาก 90°) → คลิกขั้วปลาย = เดินสาย
-// คีย์ลัด: Esc ยกเลิก, Backspace ลบมุมล่าสุด, R หมุน, Delete ลบ, Space+ลาก เลื่อนกระดาน,
-//          Scroll ซูม, Ctrl+Z ย้อนกลับ, Ctrl+Y ทำซ้ำ, ดับเบิลคลิกอุปกรณ์ = สับ/เปิด-ปิด
+// คีย์ลัด: Esc ยกเลิก, Backspace ลบมุมล่าสุด, R หมุน, Delete ลบ, Ctrl+Z ย้อนกลับ, Ctrl+Y ทำซ้ำ,
+//          ดับเบิลคลิกอุปกรณ์ = สับ/เปิด-ปิด
+// เลื่อนกระดาน: ลากพื้นที่ว่าง, Space+ลาก, ปุ่มกลางเมาส์, ปุ่มลูกศร (Shift = ก้าวใหญ่),
+//          ลูกกลิ้ง = ขึ้น-ลง, Shift+ลูกกลิ้ง = ซ้าย-ขวา, Ctrl+ลูกกลิ้ง = ซูม
 import { DEFS, GRID, termWorld, suggestWireType, isPlugOn, BUS_MAINS } from './catalog.js';
 import { snap } from './model.js';
 
@@ -97,24 +99,33 @@ export class Editor {
     window.addEventListener('keyup', (e) => { if (e.code === 'Space') { this.space = false; svg.classList.remove('panning'); } });
   }
 
+  // เริ่มเลื่อนกระดาน (soft = ลากจากพื้นที่ว่าง: ถือว่าเป็นการเลื่อนเมื่อขยับเกิน 3 px)
+  startPan(e, soft = false) {
+    const v = this.store.view;
+    this.pan = { sx: e.clientX, sy: e.clientY, vx: v.x, vy: v.y, soft, moved: !soft };
+    if (!soft) this.svg.classList.add('panning');
+  }
+  // เลื่อนกระดานตามจำนวนพิกเซลบนจอ
+  panBy(dx, dy) {
+    const v = this.store.view;
+    v.x -= dx; v.y -= dy;
+    this.hooks.view(true);
+  }
+
   onDown(e) {
     const st = this.store;
     this.mouse = this.toWorld(e);
-    if (e.button === 1 || this.space) {
-      this.pan = { sx: e.clientX, sy: e.clientY, vx: st.view.x, vy: st.view.y };
-      this.svg.classList.add('panning'); e.preventDefault(); return;
-    }
+    if (e.button === 1 || this.space) { this.startPan(e); e.preventDefault(); return; }
     if (e.button !== 0) return;
     const term = this.termFromEvent(e);
 
     if (this.mode === 'probe') {
       const pr = this.probe;
-      if (pr.kind === 'clamp') {
-        const wireEl = e.target.closest('[data-wire]');
-        if (wireEl) { pr.wire = wireEl.dataset.wire; pr.at = [...this.mouse]; }
-      } else if (term) {
+      const wireEl = e.target.closest('[data-wire]');
+      if (pr.kind === 'clamp' && wireEl) { pr.wire = wireEl.dataset.wire; pr.at = [...this.mouse]; }
+      else if (pr.kind === 'volt' && term) {
         if (!pr.a || pr.b) { pr.a = term; pr.b = null; } else pr.b = term;
-      }
+      } else if (!term && !wireEl && !e.target.closest('[data-comp]')) { this.startPan(e, true); return; }
       this.hooks.changed({ solve: false, save: false });
       return;
     }
@@ -152,8 +163,10 @@ export class Editor {
       st.selection = { kind: 'wire', id: wireEl.dataset.wire };
       this.hooks.changed({ solve: false });
     } else {
+      // พื้นที่ว่าง: ยกเลิกการเลือก แล้วลากต่อเพื่อเลื่อนกระดานได้
       st.selection = null;
       this.hooks.changed({ solve: false });
+      this.startPan(e, true);
     }
   }
 
@@ -162,8 +175,13 @@ export class Editor {
     this.mouse = this.toWorld(e);
     this.hooks.cursor(this.snapPt(this.mouse));
     if (this.pan) {
-      st.view.x = this.pan.vx + (e.clientX - this.pan.sx);
-      st.view.y = this.pan.vy + (e.clientY - this.pan.sy);
+      const dx = e.clientX - this.pan.sx, dy = e.clientY - this.pan.sy;
+      if (!this.pan.moved) {
+        if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
+        this.pan.moved = true; this.svg.classList.add('panning');
+      }
+      st.view.x = this.pan.vx + dx;
+      st.view.y = this.pan.vy + dy;
       this.hooks.view(); return;
     }
     if (this.drag) {
@@ -185,7 +203,13 @@ export class Editor {
   }
 
   onUp() {
-    if (this.pan) { this.pan = null; this.svg.classList.remove('panning'); this.hooks.view(true); return; }
+    if (this.pan) {
+      const moved = this.pan.moved;
+      this.pan = null;
+      if (!this.space) this.svg.classList.remove('panning');
+      if (moved) this.hooks.view(true);
+      return;
+    }
     if (this.drag) {
       const c = this.store.comp(this.drag.id);
       if (c && this.drag.moved && DEFS[c.type].din) this.reportSeat(this.store.seatDin(c));
@@ -201,10 +225,19 @@ export class Editor {
     if (el) this.hooks.toggle(this.store.comp(el.dataset.comp));
   }
 
+  // ลูกกลิ้ง = เลื่อนขึ้น-ลง, Shift+ลูกกลิ้ง = เลื่อนซ้าย-ขวา, Ctrl+ลูกกลิ้ง (หรือบีบนิ้วบนทัชแพด) = ซูม
   onWheel(e) {
     e.preventDefault();
+    if (!(e.ctrlKey || e.metaKey)) {
+      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      let dx = (e.deltaX || 0) * k, dy = (e.deltaY || 0) * k;
+      if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+      if (dx || dy) this.panBy(dx, dy);
+      return;
+    }
     const v = this.store.view, r = this.svg.getBoundingClientRect();
     const mx = e.clientX - r.left, my = e.clientY - r.top;
+    if (!e.deltaY) return;
     const z = Math.min(3, Math.max(0.25, v.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
     v.x = mx - (mx - v.x) * (z / v.zoom);
     v.y = my - (my - v.y) * (z / v.zoom);
@@ -220,6 +253,14 @@ export class Editor {
     if (ctrl && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) { e.preventDefault(); this.hooks.undo(); return; }
     if (ctrl && (e.key === 'y' || e.key === 'Y' || ((e.key === 'z' || e.key === 'Z') && e.shiftKey))) { e.preventDefault(); this.hooks.redo(); return; }
     if (e.code === 'Space') { e.preventDefault(); this.space = true; this.svg.classList.add('panning'); return; }
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (arrows[e.key] && !ctrl && !e.altKey) {
+      if (e.target.isContentEditable) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 240 : 60, [ax, ay] = arrows[e.key];
+      this.panBy(ax * step, ay * step);
+      return;
+    }
     if (e.key === 'Escape') {
       if (this.mode !== 'select') { this.cancel(); this.hooks.status('ยกเลิกแล้ว'); }
       else { st.selection = null; this.hooks.changed({ solve: false }); }
