@@ -13,12 +13,19 @@ export function buildPalette(el, onPick) {
     const g = DEFS[item.type].group;
     (groups[g] ||= []).push({ item, i });
   });
-  el.innerHTML = Object.entries(groups).map(([g, items]) => `
+  el.innerHTML = Object.entries(groups).map(([g, items]) => {
+    let lastSub = null;
+    return `
     <div class="pal-group"><div class="pal-title">${esc(g)}</div>
-      ${items.map(({ item, i }) => `<button class="pal-item" data-i="${i}" title="${esc(DEFS[item.type].name)}">
-        ${paletteIcon(item) || `<span class="pal-dot t-${item.type}"></span>`}${esc(item.label || DEFS[item.type].name)}
-        ${DEFS[item.type].din ? `<span class="pal-din">${DEFS[item.type].din}M</span>` : ''}</button>`).join('')}
-    </div>`).join('');
+      ${items.map(({ item, i }) => {
+        const head = item.sub && item.sub !== lastSub ? `<div class="pal-sub">${esc(item.sub)}</div>` : '';
+        lastSub = item.sub || null;
+        return `${head}<button class="pal-item${item.badge ? ' pal-main' : ''}" data-i="${i}" title="${esc(item.tip || DEFS[item.type].name)}">
+        ${paletteIcon(item) || `<span class="pal-dot t-${item.type}"></span>`}<span class="pal-name">${esc(item.label || DEFS[item.type].name)}</span>
+        ${item.badge ? `<span class="pal-badge">${esc(item.badge)}</span>` : ''}${DEFS[item.type].din ? `<span class="pal-din">${DEFS[item.type].din}M</span>` : ''}</button>`;
+      }).join('')}
+    </div>`;
+  }).join('');
   el.addEventListener('click', (e) => {
     const b = e.target.closest('.pal-item'); if (!b) return;
     const item = PALETTE[Number(b.dataset.i)];

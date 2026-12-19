@@ -49,6 +49,11 @@ button, select, input { font-family: inherit; font-size: 13px; }
 .pal-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: #f7f9fb; border: 1px solid #e2e7ed; border-radius: 6px; padding: 6px 8px; margin-bottom: 4px; cursor: pointer; }
 .pal-item:hover { background: #e8f1fc; border-color: #9cc2ef; }
 .pal-dot { width: 10px; height: 10px; border-radius: 3px; background: #8795a5; flex: none; }
+.pal-sub { font-size: 11px; color: #475569; font-weight: 600; margin: 8px 4px 4px; padding-left: 6px; border-left: 3px solid #cbd5e1; }
+.pal-main { border-color: #e0a100; background: #fff8e6; }
+.pal-main:hover { background: #ffefc2; border-color: #c98a00; }
+.pal-name { flex: 1; min-width: 0; }
+.pal-badge { flex: none; font-size: 10px; font-weight: 700; color: #fff; background: #d97706; border-radius: 4px; padding: 1px 5px; }
 .pal-din { margin-left: auto; font-size: 10px; color: var(--muted); border: 1px solid #ccd3db; border-radius: 4px; padding: 0 4px; }
 .t-meter { background: #6c7a89; } .t-earth_rod { background: #1f9d3a; } .t-consumer_unit { background: #b5bec9; }
 .t-main_breaker, .t-mcb { background: #34495e; } .t-rcd_main, .t-rcbo { background: #0b63ce; } .t-spd { background: #8e44ad; }
