@@ -12,6 +12,7 @@ export class Editor {
     this.mouse = [0, 0];
     this.draft = null; this.place = null; this.drag = null; this.pan = null;
     this.space = false; this.hoverTerm = null;
+    this.probe = null; // เครื่องมือวัด { kind: 'clamp' | 'volt', wire, at, a, b }
     this.bind();
   }
 
@@ -56,15 +57,30 @@ export class Editor {
     const exists = this.store.doc.wires.some((w) => (w.from.c === d.from.c && w.from.t === d.from.t && w.to.c === to.c && w.to.t === to.t) || (w.to.c === d.from.c && w.to.t === d.from.t && w.from.c === to.c && w.from.t === to.t));
     if (exists) { this.hooks.status('มีสายเส้นนี้อยู่แล้ว'); return; }
     this.store.record();
-    const w = this.store.addWire(d.from, to, d.pts.map((p) => [...p]), { type: d.type, size: d.type === 'L' || d.type === 'N' || d.type === 'G' ? 2.5 : 1.5, length: 10 });
+    // ความยาวตั้งต้น: สายภายในตู้ (ทั้งสองปลายอยู่ในตู้) 0.5 m, สายออกนอกตู้ 10 m — ปรับได้ที่แผง Properties
+    const inCab = (c) => c && (c.type === 'consumer_unit' || !!c.parent);
+    const length = inCab(this.store.comp(d.from.c)) && inCab(this.store.comp(to.c)) ? 0.5 : 10;
+    const w = this.store.addWire(d.from, to, d.pts.map((p) => [...p]), { type: d.type, size: d.type === 'L' || d.type === 'N' || d.type === 'G' ? 2.5 : 1.5, length });
     this.store.selection = { kind: 'wire', id: w.id };
     this.mode = 'select'; this.draft = null;
     this.hooks.status('ต่อสายแล้ว — ปรับสี/ขนาด/ความยาวสายได้ที่แผง Properties ด้านขวา');
     this.hooks.changed();
   }
+  startProbe(kind) {
+    this.cancel();
+    this.mode = 'probe';
+    this.probe = { kind };
+    this.svg.classList.add('probing');
+    this.hooks.status(kind === 'clamp'
+      ? 'แคลมป์มิเตอร์: คลิกที่สายไฟเพื่ออ่านกระแส · Esc = เลิกวัด'
+      : 'โวลต์มิเตอร์: คลิกขั้วแรก (สายวัดสีแดง) แล้วคลิกขั้วที่สอง (สายวัดสีดำ) · หลักดินใช้เป็นจุดอ้างอิงดินได้ · Esc = เลิกวัด');
+    this.hooks.changed({ solve: false, save: false });
+  }
   cancel() {
-    this.mode = 'select'; this.draft = null; this.place = null; this.drag = null;
-    this.svg.classList.remove('placing');
+    const wasProbe = this.mode === 'probe';
+    this.mode = 'select'; this.draft = null; this.place = null; this.drag = null; this.probe = null;
+    this.svg.classList.remove('placing', 'probing');
+    if (wasProbe) this.hooks.changed?.({ solve: false, save: false });
     this.hooks.overlay();
   }
 
@@ -91,6 +107,17 @@ export class Editor {
     if (e.button !== 0) return;
     const term = this.termFromEvent(e);
 
+    if (this.mode === 'probe') {
+      const pr = this.probe;
+      if (pr.kind === 'clamp') {
+        const wireEl = e.target.closest('[data-wire]');
+        if (wireEl) { pr.wire = wireEl.dataset.wire; pr.at = [...this.mouse]; }
+      } else if (term) {
+        if (!pr.a || pr.b) { pr.a = term; pr.b = null; } else pr.b = term;
+      }
+      this.hooks.changed({ solve: false, save: false });
+      return;
+    }
     if (this.mode === 'place') {
       const [x, y] = this.snapPt(this.mouse);
       st.record();
@@ -207,6 +234,8 @@ export class Editor {
       return;
     }
     if (e.key === 'Delete') { this.hooks.deleteSelection(); return; }
+    if (!ctrl && (e.key === 'c' || e.key === 'C')) { if (this.mode === 'probe' && this.probe.kind === 'clamp') this.cancel(); else this.startProbe('clamp'); return; }
+    if (!ctrl && (e.key === 'v' || e.key === 'V')) { if (this.mode === 'probe' && this.probe.kind === 'volt') this.cancel(); else this.startProbe('volt'); return; }
     if (e.key === 'r' || e.key === 'R') {
       if (this.mode === 'place') { this.place.rot = (this.place.rot + 90) % 360; this.hooks.overlay(); return; }
       if (st.selection?.kind === 'comp') this.hooks.rotate(st.comp(st.selection.id));

@@ -157,13 +157,13 @@ export function renderBoard(layers, store, sim, ui) {
     const st = sim?.wires[w.id] || {};
     const width = 2.5 + Math.log2(Number(w.props.size) || 1.5) * 0.9;
     const selected = sel?.kind === 'wire' && sel.id === w.id;
-    const cls = ['wire', st.live ? 'live' : '', st.I > 0 ? 'flow' : '', fault.wires.has(w.id) ? 'fault' : '', selected ? 'selected' : ''].join(' ');
+    const cls = ['wire', st.live ? 'live' : '', st.I > 0.001 ? 'flow' : '', st.heat || '', fault.wires.has(w.id) ? 'fault' : '', selected ? 'selected' : '', ui.probeWire === w.id ? 'probed' : ''].join(' ');
     html += `<g class="${cls}" data-wire="${esc(w.id)}">
       <path d="${d}" class="wire-sel"/>
       <path d="${d}" class="wire-glow"/>
       <path d="${d}" stroke="${t.color}" stroke-width="${width}" class="wire-core"/>
       ${t.stripe ? `<path d="${d}" stroke="${t.stripe}" stroke-width="${width}" stroke-dasharray="8 8" class="wire-core"/>` : ''}
-      ${st.I > 0 ? `<path d="${d}" stroke-width="${Math.max(1.5, width - 2)}" class="wire-flow"/>` : ''}
+      ${st.I > 0.001 ? `<path d="${d}" stroke-width="${Math.max(1.5, width - 2)}" class="wire-flow"/>` : ''}
       <path d="${d}" class="wire-hit"/>
     </g>`;
   }
@@ -202,6 +202,13 @@ export function renderOverlay(layer, store, ed) {
     const props = { ...ed.place.props };
     const c = { id: '__ghost', type: ed.place.type, props, state: { ...(def.state || {}) }, x: ed.snapPt(ed.mouse)[0], y: ed.snapPt(ed.mouse)[1], rot: ed.place.rot };
     html += `<g class="ghost" transform="translate(${c.x} ${c.y}) rotate(${c.rot})">${drawShape(c, null, { usedModules: () => 0 })}</g>`;
+  }
+  // เครื่องมือวัด: ห่วงแคลมป์บนสาย / ปลายสายวัดแดง-ดำ
+  const pr = ed.probe;
+  if (ed.mode === 'probe' && pr) {
+    if (pr.kind === 'clamp' && pr.at) html += `<circle cx="${pr.at[0]}" cy="${pr.at[1]}" r="13" class="clamp-ring"/><text x="${pr.at[0]}" y="${pr.at[1] - 18}" class="small probe-lbl">${esc(pr.text || '')}</text>`;
+    const dot = (t, cls, lbl) => { const p = t && termWorld(store.comp(t.c), t.t); return p ? `<circle cx="${p.x}" cy="${p.y}" r="9" class="probe-dot ${cls}"/><text x="${p.x}" y="${p.y - 13}" class="tiny probe-lbl">${lbl}</text>` : ''; };
+    if (pr.kind === 'volt') html += dot(pr.a, 'red', 'แดง') + dot(pr.b, 'black', 'ดำ');
   }
   if (ed.hoverTerm) {
     const p = termWorld(store.comp(ed.hoverTerm.c), ed.hoverTerm.t);

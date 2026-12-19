@@ -5,6 +5,18 @@ export const GRID = 20;          // ระยะตารางกริด (px)
 export const MOD = 40;           // ความกว้าง 1 โมดูลราง DIN (px)
 export const V_NOMINAL = 220;    // แรงดันระบบ 1 เฟส (V)
 
+// ---------- ค่าคงที่ของแกนจำลอง (ช่วง 2) ----------
+export const RHO_CU = 0.0225;        // สภาพต้านทานทองแดงที่อุณหภูมิใช้งาน (Ω·mm²/m)
+export const R_LINK = 0.001;         // ความต้านทานหน้าสัมผัส/บัสบาร์ภายในอุปกรณ์ (Ω)
+export const R_SUPPLY_EARTH = 1;     // ดินฝั่งหม้อแปลงการไฟฟ้า ต่อกับ N (Ω)
+export const Z_SUPPLY = 0.2;         // อิมพีแดนซ์ระบบจ่ายไฟถึงมิเตอร์ ใช้ประมาณกระแสลัดวงจร (Ω)
+export const LEAK_A = 0.035;         // ปุ่มจำลองไฟรั่ว 35 mA
+export const DEFAULT_WIRE = { type: 'L', size: 2.5, length: 10 };
+// เบรกเกอร์ตัดทันที (Magnetic) เมื่อกระแส ≥ จำนวนเท่าของ In: Curve B = 5 เท่า, Curve C = 10 เท่า
+export function magMultiple(c) { return c.props.curve === 'B' ? 5 : 10; }
+// กระแสสูงสุดของมิเตอร์ เช่น 15(45)A → 45 A
+export function meterMaxA(m) { const r = /\((\d+)\)/.exec(String(m.props.rating)); return r ? Number(r[1]) : Infinity; }
+
 // ---------- สายไฟ (สีตามมาตรฐาน วสท.) ----------
 export const WIRE_TYPES = {
   L:   { label: 'L เฟส (น้ำตาล)',            color: '#8b4513' },
@@ -16,7 +28,6 @@ export const WIRE_TYPES = {
 export const WIRE_SIZES = [1.5, 2.5, 4, 6, 10, 16];
 
 // ค่า Iz โดยประมาณ สายแกนเดี่ยว IEC 01 เดินร้อยท่อ อุณหภูมิแวดล้อม ~40°C (ช่วง ต่ำ–สูง, A)
-// ใช้ในช่วง 2 (ตรวจ Ib ≤ In ≤ Iz และสายร้อน)
 export const WIRE_IZ = {
   1.5: [14, 15], 2.5: [20, 21], 4: [27, 28], 6: [34, 36], 10: [46, 50], 16: [61, 68],
 };
@@ -41,7 +52,7 @@ const T2P = [
 ];
 const box = (w, h) => ({ x: -w / 2, y: -h / 2, w, h });
 
-const FAULT_PROP = null; // ไฟรั่ว/ลัดวงจร เก็บใน state.fault (กดปุ่มในแผง Properties)
+// ไฟรั่ว/ลัดวงจร เก็บใน state.fault (กดปุ่มในแผง Properties): shortLN, shortLG, leak (35 mA L→G)
 
 // โหลดสำเร็จรูป
 export const LOAD_KINDS = {
@@ -73,7 +84,8 @@ export const DEFS = {
   },
   earth_rod: {
     name: 'หลักดิน (Earth Rod)', group: 'แหล่งจ่าย & โครงสร้าง', din: 0, prefix: 'E',
-    props: {}, state: {},
+    props: { R: { label: 'ความต้านทานดิน (Ω)', type: 'number', min: 0.5, max: 200, step: 0.5, default: 5 } },
+    state: {},
     box: () => ({ x: -30, y: -30, w: 60, h: 80 }),
     terms: () => [{ id: 'E', x: 0, y: -40, kind: 'G', label: 'หลักดิน' }],
     links: () => [], loads: () => [],
@@ -263,7 +275,7 @@ export const DEFS = {
   },
 };
 
-// ลัดวงจรจำลอง: L-N หรือ L-G (ต่อถึงกันโดยตรงภายในเครื่อง)
+// ลัดวงจรจำลอง: L-N หรือ L-G (ต่อถึงกันโดยตรงภายในเครื่อง) — ไฟรั่ว 35 mA คิดใน solver.js
 function faultLinks(c) {
   if (c.state.fault === 'shortLN') return [['L', 'N']];
   if (c.state.fault === 'shortLG') return [['L', 'G']];

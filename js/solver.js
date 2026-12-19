@@ -1,15 +1,24 @@
 // solver.js — แกนจำลองไฟฟ้า (แยกจากหน้าจอ รัน Unit Test ใน Node.js ได้)
 //
-// หลักการ: สร้าง "โครงข่ายการเชื่อมต่อ" (Netlist) จากสายไฟจริงที่ผู้ใช้เดิน
-// + หน้าสัมผัสภายในอุปกรณ์ที่ปิดอยู่ แล้วรวมขั้วที่ต่อถึงกันเป็น "จุดต่อ (node)" เดียวกัน
-// - ถ้าขั้ว L ของมิเตอร์กับขั้ว N ต่อถึงกันโดยตรง (ไม่ผ่านโหลด) = ลัดวงจร
-//   → หาเบรกเกอร์ที่อยู่ใกล้จุดเกิดเหตุที่สุดที่ตัดแล้วหายช็อต แล้วสั่งทริปทันที (Magnetic Trip)
-// - ขั้วที่ต่อถึง L ของมิเตอร์ = มีไฟ (Live), โหลดที่ขั้วหนึ่งได้ L อีกขั้วได้ N = ทำงาน
-// ช่วง 1: ยังไม่คิด Thermal Trip, ไฟรั่ว/RCD, แรงดันตก, Ib ≤ In ≤ Iz (ทำในช่วง 2)
+// ขั้นที่ 1 ตรวจลัดวงจรจากโครงข่ายการเชื่อมต่อ (Netlist)
+//   รวมขั้วที่ต่อถึงกันด้วยสายไฟ/หน้าสัมผัสที่ปิดอยู่เป็นจุดต่อ (node) เดียวกัน
+//   ถ้า L ของมิเตอร์ชนกับ N โดยไม่ผ่านโหลด = ลัดวงจร → ตัวป้องกันที่ใกล้จุดเกิดเหตุที่สุดทริปทันที
+// ขั้นที่ 2 คำนวณแรงดันและกระแสทั้งวงจร (Nodal Analysis)
+//   สายไฟ = ความต้านทานตามขนาดและความยาว, โหลด = ความต้านทานเทียบเท่า V²/S,
+//   หลักดิน = ความต้านทานดิน, ดินฝั่งหม้อแปลงต่อกับ N ของการไฟฟ้า
+//   แล้วตรวจ: Magnetic trip, RCD (กระแสขา L + กระแสขา N ไม่เป็นศูนย์ = มีไฟรั่ว), Thermal trip
+// ขั้นที่ 3 รายงาน: สายร้อน, แรงดันตก, Ib ≤ In ≤ Iz, จุดต่อ N-G (TN-C-S), สายดิน, แรงดันสัมผัส
+//
+// หมายเหตุ: คิดแบบค่าขนาด (ไม่คิดมุมเฟสของ PF) เพื่อให้เข้าใจง่าย ผลจึงเป็นค่าประมาณเพื่อการเรียนรู้
 
-import { DEFS, V_NOMINAL } from './catalog.js';
+import {
+  DEFS, V_NOMINAL, WIRE_IZ, RHO_CU, R_LINK, R_SUPPLY_EARTH, Z_SUPPLY, LEAK_A,
+  DEFAULT_WIRE, magMultiple, meterMaxA,
+} from './catalog.js';
 
 export const key = (cid, tid) => cid + ':' + tid;
+export const TRUE_EARTH = '__TRUE_EARTH';
+const TE = TRUE_EARTH;
 
 class DSU {
   constructor() { this.p = new Map(); }
@@ -23,8 +32,12 @@ class DSU {
   union(a, b) { this.add(a); this.add(b); const ra = this.find(a), rb = this.find(b); if (ra !== rb) this.p.set(ra, rb); }
 }
 
-// สร้างกราฟจากวงจร โดยใช้สถานะอุปกรณ์ที่ส่งมา (states) — ใช้ทดลอง "ถ้าตัดตัวนี้" ได้
-function buildGraph(circuit, states) {
+const wireProps = (w) => ({ ...DEFAULT_WIRE, ...(w.props || {}) });
+export const wireR = (w) => { const p = wireProps(w); return Math.max(1e-4, RHO_CU * Number(p.length) / Number(p.size)); };
+export const wireIz = (w) => (WIRE_IZ[wireProps(w).size] || [Infinity])[0];
+
+// ---------- โครงข่ายการเชื่อมต่อ (ไม่สนความต้านทาน) ----------
+function buildGraph(circuit, states, skipWires) {
   const dsu = new DSU();
   const adj = new Map();
   const termsOf = new Map();
@@ -40,6 +53,7 @@ function buildGraph(circuit, states) {
     for (const id of ids) dsu.add(key(c.id, id));
   }
   for (const w of circuit.wires) {
+    if (skipWires?.has(w.id)) continue;
     const a = key(w.from.c, w.from.t), b = key(w.to.c, w.to.t);
     if (!termsOf.get(w.from.c)?.has(w.from.t) || !termsOf.get(w.to.c)?.has(w.to.t)) continue;
     dsu.union(a, b); addAdj(a, b, { kind: 'wire', id: w.id });
@@ -81,7 +95,131 @@ function cloneStates(circuit) {
   return s;
 }
 
-const isOC = (c) => DEFS[c.type]?.protect?.(c)?.oc;
+const prot = (c, st) => DEFS[c.type]?.protect?.({ ...c, state: st || {} }) || {};
+
+// ชนิดขั้ว (L / N / G / SW / any) ของทุกขั้วในวงจร
+function kindMap(circuit) {
+  const m = new Map();
+  for (const c of circuit.comps) for (const t of DEFS[c.type]?.terms(c.props) || []) m.set(key(c.id, t.id), t.kind);
+  return m;
+}
+
+// ---------- แก้สมการเชิงเส้น (Gaussian elimination + partial pivoting) ----------
+function solveLinear(A, b) {
+  const n = b.length;
+  for (let col = 0; col < n; col++) {
+    let piv = col, best = Math.abs(A[col][col]);
+    for (let r = col + 1; r < n; r++) { const v = Math.abs(A[r][col]); if (v > best) { best = v; piv = r; } }
+    if (best < 1e-300) continue;
+    if (piv !== col) { [A[piv], A[col]] = [A[col], A[piv]]; [b[piv], b[col]] = [b[col], b[piv]]; }
+    const rowC = A[col], d = rowC[col];
+    for (let r = col + 1; r < n; r++) {
+      const row = A[r], f = row[col] / d;
+      if (f === 0) continue;
+      for (let k = col; k < n; k++) row[k] -= f * rowC[k];
+      b[r] -= f * b[col];
+    }
+  }
+  const x = new Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) {
+    let s = b[r];
+    for (let k = r + 1; k < n; k++) s -= A[r][k] * x[k];
+    x[r] = Math.abs(A[r][r]) < 1e-300 ? 0 : s / A[r][r];
+  }
+  return x;
+}
+
+// ---------- คำนวณแรงดัน/กระแส ----------
+function analyze(circuit, states, meter) {
+  const elems = [];
+  const add = (a, b, R, info) => elems.push({ a, b, g: 1 / R, R, ...info });
+  const termSet = new Set();
+  for (const c of circuit.comps) for (const t of DEFS[c.type]?.terms(c.props) || []) termSet.add(key(c.id, t.id));
+  for (const w of circuit.wires) {
+    const a = key(w.from.c, w.from.t), b = key(w.to.c, w.to.t);
+    if (!termSet.has(a) || !termSet.has(b)) continue;
+    add(a, b, wireR(w), { kind: 'wire', id: w.id });
+  }
+  for (const c of circuit.comps) {
+    const def = DEFS[c.type]; if (!def) continue;
+    const view = { ...c, state: states[c.id] || {} };
+    for (const [ta, tb] of def.links(view)) add(key(c.id, ta), key(c.id, tb), R_LINK, { kind: 'link', comp: c.id, ta, tb });
+    for (const ld of def.loads(view)) {
+      if (!(ld.P > 0)) continue;
+      const S = ld.P / (ld.PF || 1);
+      add(key(c.id, ld.a), key(c.id, ld.b), (V_NOMINAL * V_NOMINAL) / S, { kind: 'load', comp: c.id });
+    }
+    if (def.faults && view.state.fault === 'leak') add(key(c.id, 'L'), key(c.id, 'G'), V_NOMINAL / LEAK_A, { kind: 'leak', comp: c.id });
+    if (def.earth) add(key(c.id, 'E'), TE, Math.max(0.1, Number(c.props.R) || 5), { kind: 'rod', comp: c.id });
+  }
+  const fixed = new Map();
+  if (meter) {
+    add(TE, key(meter.id, 'N_out'), R_SUPPLY_EARTH, { kind: 'tx' });
+    fixed.set(key(meter.id, 'N_out'), 0);
+    if (!states[meter.id].blown) fixed.set(key(meter.id, 'L_out'), V_NOMINAL);
+  }
+  // คิดเฉพาะจุดที่เชื่อมถึงแหล่งจ่าย (จุดที่ไม่ต่อกับอะไรเลยไม่มีค่าแรงดัน)
+  const nbr = new Map();
+  for (const e of elems) {
+    if (!nbr.has(e.a)) nbr.set(e.a, []);
+    if (!nbr.has(e.b)) nbr.set(e.b, []);
+    nbr.get(e.a).push(e.b); nbr.get(e.b).push(e.a);
+  }
+  const reach = new Set(fixed.keys());
+  const q = [...fixed.keys()];
+  while (q.length) { const u = q.shift(); for (const v of nbr.get(u) || []) if (!reach.has(v)) { reach.add(v); q.push(v); } }
+  const unknown = [...reach].filter((k) => !fixed.has(k));
+  const idx = new Map(unknown.map((k, i) => [k, i]));
+  const n = unknown.length;
+  const A = Array.from({ length: n }, () => new Array(n).fill(0));
+  const b = new Array(n).fill(0);
+  for (const e of elems) {
+    if (!reach.has(e.a)) continue;
+    const ia = idx.get(e.a), ib = idx.get(e.b);
+    if (ia !== undefined) { A[ia][ia] += e.g; if (ib !== undefined) A[ia][ib] -= e.g; else b[ia] += e.g * fixed.get(e.b); }
+    if (ib !== undefined) { A[ib][ib] += e.g; if (ia !== undefined) A[ib][ia] -= e.g; else b[ib] += e.g * fixed.get(e.a); }
+  }
+  const x = n ? solveLinear(A, b) : [];
+  const V = new Map(fixed);
+  unknown.forEach((k, i) => V.set(k, x[i]));
+  const volt = (k) => (V.has(k) ? V.get(k) : null);
+  for (const e of elems) {
+    const va = volt(e.a), vb = volt(e.b);
+    e.I = va === null || vb === null ? 0 : (va - vb) * e.g; // ทิศ a → b
+  }
+
+  // กระแสผ่านอุปกรณ์แต่ละขั้ว และกระแสรั่ว (ขา L + ขา N) ของ RCD
+  const devI = {}, poleI = {};
+  for (const e of elems) {
+    if (e.kind !== 'link') continue;
+    (poleI[e.comp] ||= {})[e.ta + '>' + e.tb] = e.I;
+    devI[e.comp] = Math.max(devI[e.comp] || 0, Math.abs(e.I));
+  }
+  const imbalance = (cid) => {
+    const p = poleI[cid]; if (!p) return 0;
+    return Math.abs((p['L_in>L_out'] || 0) + (p['N_in>N_out'] || 0));
+  };
+  let totalI = 0;
+  if (meter && !states[meter.id].blown) {
+    const Lk = key(meter.id, 'L_out');
+    for (const e of elems) { if (e.a === Lk) totalI += e.I; else if (e.b === Lk) totalI -= e.I; }
+  }
+  return { elems, volt, devI, imbalance, totalI };
+}
+
+// ---------- เลือกตัวป้องกันที่อยู่ "ปลายน้ำ" สุด (ใกล้จุดเกิดเหตุ) ----------
+function pickDownstream(circuit, states, cands, Lk) {
+  if (cands.length <= 1) return cands[0];
+  const g2 = new Map(cands.map((c) => [c.id, buildGraph(circuit, { ...states, [c.id]: { ...states[c.id], on: false } })]));
+  const downstreamOf = (x, y) => { // y อยู่ถัดจาก x (ตัด x แล้ว ขั้วเข้าของ y ไม่มีไฟ)
+    const g = g2.get(x.id);
+    return g.dsu.find(key(y.id, 'L_in')) !== g.dsu.find(Lk);
+  };
+  let pick = cands.filter((x) => !cands.some((y) => y !== x && downstreamOf(x, y)));
+  if (!pick.length) pick = cands;
+  pick.sort((a, b) => Number(a.props.rating) - Number(b.props.rating));
+  return pick[0];
+}
 
 /**
  * จำลองวงจร
@@ -92,122 +230,264 @@ export function solve(circuit) {
   const states = cloneStates(circuit);
   const events = [];
   const warnings = [];
+  const notes = [];
   const meters = circuit.comps.filter((c) => DEFS[c.type]?.source);
   if (meters.length > 1) warnings.push('มีมิเตอร์มากกว่า 1 ตัว — ระบบใช้ตัวแรกเป็นแหล่งจ่าย');
   const meter = meters[0] || null;
   const Lk = meter ? key(meter.id, 'L_out') : null;
   const Nk = meter ? key(meter.id, 'N_out') : null;
+  const kinds = kindMap(circuit);
   const faultWires = new Set();
+  const label = (id) => circuit.comps.find((c) => c.id === id)?.label || id;
+  const wireById = new Map(circuit.wires.map((w) => [w.id, w]));
 
-  // ---- วนตรวจลัดวงจรจนกว่าวงจรจะไม่ช็อต ----
-  for (let iter = 0; meter && iter < 40; iter++) {
+  for (let iter = 0; meter && iter < 60; iter++) {
     if (states[meter.id].blown) break;
+
+    // ---- 1) ลัดวงจรตรง (L ชน N โดยไม่ผ่านโหลด) → Magnetic Trip ----
     const g = buildGraph(circuit, states);
-    const rootL = g.dsu.find(Lk);
-    if (rootL !== g.dsu.find(Nk)) break; // ไม่ลัดวงจร
+    if (g.dsu.find(Lk) === g.dsu.find(Nk)) {
+      const shortPath = bfsPath(g.adj, Lk, Nk) || [];
+      const sw = shortPath.filter((e) => e.kind === 'wire').map((e) => e.id);
+      const shortComps = [...new Set(shortPath.filter((e) => e.kind === 'link').map((e) => e.comp))];
+      const Ik = V_NOMINAL / (Z_SUPPLY + sw.reduce((s, id) => s + wireR(wireById.get(id)), 0));
+      const clearing = circuit.comps.filter((c) => {
+        if (!prot(c, states[c.id]).oc || !states[c.id].on) return false;
+        const g2 = buildGraph(circuit, { ...states, [c.id]: { ...states[c.id], on: false } });
+        return g2.dsu.find(Lk) !== g2.dsu.find(Nk);
+      });
+      sw.forEach((id) => faultWires.add(id));
+      if (!clearing.length) {
+        states[meter.id] = { ...states[meter.id], blown: true };
+        events.push({ type: 'blown', id: meter.id, cause: 'short', I: Ik, wires: sw, comps: shortComps });
+        break;
+      }
+      const chosen = pickDownstream(circuit, states, clearing, Lk);
+      states[chosen.id] = { ...states[chosen.id], on: false, tripped: 'short' };
+      events.push({ type: 'trip', id: chosen.id, cause: 'short', I: Ik, In: Number(chosen.props.rating), wires: sw, comps: shortComps.filter((id) => id !== chosen.id) });
+      continue;
+    }
 
-    // หาอุปกรณ์ป้องกันที่ปิดอยู่ ซึ่ง "ตัดตัวเดียวแล้วหายช็อต"
-    const clearing = [];
+    // ---- 2) คำนวณกระแสจริง แล้วตรวจอุปกรณ์ป้องกัน ----
+    const an = analyze(circuit, states, meter);
+    const mag = [], rcd = [], thermal = [];
     for (const c of circuit.comps) {
-      if (!isOC({ ...c, state: states[c.id] }) || !states[c.id].on) continue;
-      const trial = { ...states, [c.id]: { ...states[c.id], on: false } };
-      const g2 = buildGraph(circuit, trial);
-      if (g2.dsu.find(Lk) !== g2.dsu.find(Nk)) clearing.push({ c, g2 });
+      const st = states[c.id], p = prot(c, st);
+      if (!st?.on || !(p.oc || p.rcd)) continue;
+      const I = an.devI[c.id] || 0, In = Number(c.props.rating);
+      if (p.oc && I >= magMultiple(c) * In) mag.push(c);
+      else if (p.rcd && an.imbalance(c.id) * 1000 >= Number(c.props.sens)) rcd.push(c);
+      else if (p.oc && I >= 1.45 * In) thermal.push(c);
     }
-    // สายที่อยู่ในเส้นทางช็อต (เส้นทางที่ L วิ่งไปชน N โดยไม่ผ่านโหลด)
-    const shortPath = bfsPath(g.adj, Lk, Nk) || [];
-    const shortedWires = shortPath.filter((e) => e.kind === 'wire').map((e) => ({ id: e.id }));
-    const shortComps = [...new Set(shortPath.filter((e) => e.kind === 'link').map((e) => e.comp))];
-
-    if (!clearing.length) {
-      // ไม่มีเบรกเกอร์ป้องกัน → ฟิวส์/สายเมนการไฟฟ้าขาด
-      states[meter.id] = { ...states[meter.id], blown: true };
-      shortedWires.forEach((w) => faultWires.add(w.id));
-      events.push({ type: 'blown', id: meter.id, cause: 'short', wires: shortedWires.map((w) => w.id), comps: shortComps });
-      break;
-    }
-    // เลือกตัวที่อยู่ "ปลายน้ำ" สุด (ใกล้จุดเกิดเหตุ): ไม่มีตัวอื่นในรายการที่อยู่ถัดลงไปจากมัน
-    const downstreamOf = (x, y) => { // y อยู่ถัดจาก x ไหม (ตัด x แล้ว ขั้วเข้าของ y ไม่มีไฟ)
-      const yIn = key(y.c.id, 'L_in');
-      return x.g2.dsu.find(yIn) !== x.g2.dsu.find(Lk);
-    };
-    let pick = clearing.filter((x) => !clearing.some((y) => y !== x && downstreamOf(x, y)));
-    if (!pick.length) pick = clearing;
-    pick.sort((a, b) => Number(a.c.props.rating) - Number(b.c.props.rating));
-    const chosen = pick[0];
-    shortedWires.forEach((w) => faultWires.add(w.id));
-    states[chosen.c.id] = { ...states[chosen.c.id], on: false, tripped: 'short' };
-    events.push({ type: 'trip', id: chosen.c.id, cause: 'short', wires: shortedWires.map((w) => w.id), comps: shortComps.filter((id) => id !== chosen.c.id) });
+    const cause = mag.length ? 'magnetic' : rcd.length ? 'leak' : thermal.length ? 'overload' : null;
+    if (!cause) break;
+    const chosen = pickDownstream(circuit, states, cause === 'magnetic' ? mag : cause === 'leak' ? rcd : thermal, Lk);
+    // ไฟรั่ว: กะพริบสายดินที่กระแสรั่วไหลผ่าน และเครื่องที่รั่ว
+    const evWires = cause === 'leak'
+      ? an.elems.filter((e) => e.kind === 'wire' && Math.abs(e.I) > 1e-3 && (kinds.get(e.a) === 'G' || kinds.get(e.b) === 'G')).map((e) => e.id)
+      : [];
+    const leakComps = cause === 'leak' ? circuit.comps.filter((c) => ['leak', 'shortLG'].includes(states[c.id]?.fault)).map((c) => c.id) : [];
+    evWires.forEach((id) => faultWires.add(id));
+    events.push({
+      type: 'trip', id: chosen.id, cause,
+      I: cause === 'leak' ? an.imbalance(chosen.id) : an.devI[chosen.id] || 0,
+      In: Number(chosen.props.rating), sens: Number(chosen.props.sens) || null, wires: evWires, comps: leakComps,
+    });
+    states[chosen.id] = { ...states[chosen.id], on: false, tripped: cause };
   }
 
-  // ---- สถานะสุดท้าย ----
+  // ---------- สถานะสุดท้าย ----------
+  const live = !!meter && !states[meter.id].blown;
+  const an = meter ? analyze(circuit, states, meter) : null;
+  const volt = (k) => (an ? an.volt(k) : null);
   const g = buildGraph(circuit, states);
-  const live = meter && !states[meter.id].blown;
-  const rootL = live ? g.dsu.find(Lk) : '__none_L';
-  const rootN = live ? g.dsu.find(Nk) : '__none_N';
-  const earthRoots = new Set(circuit.comps.filter((c) => DEFS[c.type]?.earth).map((c) => g.dsu.find(key(c.id, 'E'))));
+  const rootN = meter ? g.dsu.find(Nk) : null;
+  const rods = circuit.comps.filter((c) => DEFS[c.type]?.earth);
+  const earthRoots = new Set(rods.map((c) => g.dsu.find(key(c.id, 'E'))));
+  const Vte = volt(TE) ?? 0;
 
+  // ป้ายศักย์ของขั้ว: L = มีไฟ (>110 V), N = นิวทรัล, E = ระบบสายดิน, null = ลอย/ไม่มีไฟ
   const potential = (k) => {
+    const v = volt(k);
+    if (v !== null && v > V_NOMINAL / 2) return 'L';
     const r = g.dsu.find(k);
     if (r === null) return null;
-    if (r === rootL) return 'L';
-    if (r === rootN) return 'N';
+    const kd = kinds.get(k);
+    if (kd === 'G' && (earthRoots.has(r) || (meter && r === rootN))) return 'E';
+    if (meter && r === rootN) return 'N';
     if (earthRoots.has(r)) return 'E';
     return null;
   };
-
   const terminals = {};
   for (const k of g.dsu.p.keys()) terminals[k] = potential(k);
 
+  // ---- สายไฟ: กระแส แรงดันตก ความร้อน ----
   const wires = {};
+  const elemOfWire = new Map((an?.elems || []).filter((e) => e.kind === 'wire').map((e) => [e.id, e]));
   for (const w of circuit.wires) {
-    const p = potential(key(w.from.c, w.from.t));
-    wires[w.id] = { live: p === 'L', neutral: p === 'N', earth: p === 'E', I: 0, fault: faultWires.has(w.id) };
+    const pa = potential(key(w.from.c, w.from.t)), pb = potential(key(w.to.c, w.to.t));
+    const e = elemOfWire.get(w.id);
+    const I0 = e ? Math.abs(e.I) : 0, I = I0 < 1e-6 ? 0 : I0;
+    const R = wireR(w), Iz = wireIz(w), ratio = Iz ? I / Iz : 0;
+    const temp = 40 + 30 * ratio * ratio; // ฉนวน PVC: ที่กระแส = Iz ≈ 70°C เมื่ออุณหภูมิแวดล้อม 40°C
+    wires[w.id] = {
+      live: pa === 'L' || pb === 'L', neutral: pa === 'N' && pb !== 'L', earth: pa === 'E' || pb === 'E',
+      I, R, Vd: I * R, Iz, ratio, temp,
+      heat: ratio > 1 ? 'hot' : ratio > 0.8 ? 'warm' : '', fault: faultWires.has(w.id),
+    };
+    if (ratio > 1) warnings.push(`สาย ${label(w.from.c)} → ${label(w.to.c)} (${wireProps(w).size} mm²) มีกระแส ${I.toFixed(1)} A เกิน Iz ≈ ${Iz} A — ร้อนประมาณ ${temp.toFixed(0)}°C (ฉนวน PVC ทนได้ 70°C)`);
   }
 
+  // ---- อุปกรณ์ ----
   const comps = {};
-  const linkI = new Map();
-  let totalI = 0, totalP = 0;
+  let totalP = 0;
+  const Vref = live ? Math.abs(volt(Lk) - volt(Nk)) : V_NOMINAL;
   for (const c of circuit.comps) {
     const def = DEFS[c.type]; if (!def) continue;
     const info = { on: false, I: 0, V: 0 };
-    for (const ld of def.loads({ ...c, state: states[c.id] })) {
-      let a = key(c.id, ld.a), b = key(c.id, ld.b);
-      let pa = potential(a), pb = potential(b);
-      if (pa === 'N' && pb === 'L') { [a, b] = [b, a]; [pa, pb] = [pb, pa]; }
-      if (pa === 'L' && pb === 'N' && ld.P > 0) {
-        const I = ld.P / (V_NOMINAL * (ld.PF || 1));
-        info.on = true; info.I += I; info.V = V_NOMINAL;
-        totalI += I; totalP += ld.P;
-        // กระแสเดินตามเส้นทางสั้นสุด (วงจรกิ่ง Radial ถูกต้อง; วงจร Loop เป็นค่าประมาณ — ปรับในช่วง 2)
-        for (const e of [...(bfsPath(g.adj, Lk, a) || []), ...(bfsPath(g.adj, b, Nk) || [])]) {
-          if (e.kind === 'wire') wires[e.id].I += I;
-          else { const lk = e.comp + '|' + e.pole; linkI.set(lk, (linkI.get(lk) || 0) + I); }
-        }
-      } else if (pa === 'L' && pb === 'L') {
-        info.V = 0;
-      }
+    const view = { ...c, state: states[c.id] };
+    for (const ld of def.loads(view)) {
+      const va = volt(key(c.id, ld.a)), vb = volt(key(c.id, ld.b));
+      if (va === null || vb === null || !(ld.P > 0)) continue;
+      const Vl = Math.abs(va - vb);
+      if (Vl < V_NOMINAL * 0.5) continue; // แรงดันไม่พอ ถือว่าไม่ทำงาน
+      const R = (V_NOMINAL * V_NOMINAL) / (ld.P / (ld.PF || 1));
+      const I = Vl / R, P = (Vl * Vl / R) * (ld.PF || 1);
+      info.on = true; info.I += I; info.V = Vl; info.P = (info.P || 0) + P;
+      totalP += P;
+      info.vdrop = ((Vref - Vl) / V_NOMINAL) * 100;
     }
+    if (info.on && info.vdrop > 5) warnings.push(`${c.label}: แรงดันตก ${info.vdrop.toFixed(1)}% (เหลือ ${info.V.toFixed(0)} V) เกิน 5% — ควรใช้สายใหญ่ขึ้นหรือลดความยาวสาย`);
     if (def.meterKind === 'V') {
-      const pl = potential(key(c.id, 'L')), pn = potential(key(c.id, 'N'));
-      info.V = (pl === 'L' && pn === 'N') || (pl === 'N' && pn === 'L') ? V_NOMINAL : 0;
-      info.on = info.V > 0;
+      const vl = volt(key(c.id, 'L')), vn = volt(key(c.id, 'N'));
+      info.V = vl === null || vn === null ? 0 : Math.abs(vl - vn);
+      info.on = info.V > 1;
+    }
+    if (an && an.devI[c.id] !== undefined && !info.I) info.I = an.devI[c.id];
+    if (def.meterKind === 'A') info.on = live && potential(key(c.id, 'L_in')) === 'L';
+    if (DEFS[c.type].protect && prot(c, states[c.id]).rcd) info.leak = an ? an.imbalance(c.id) : 0;
+    // แรงดันสัมผัสที่โครงเครื่อง (เทียบกับดินจริง)
+    if (def.faults) {
+      const vg = volt(key(c.id, 'G'));
+      info.touchV = vg === null ? 0 : Math.abs(vg - Vte);
+      if (info.touchV > 50) {
+        const r = g.dsu.find(key(c.id, 'G'));
+        const grounded = earthRoots.has(r) || (meter && r === rootN);
+        warnings.push(grounded
+          ? `อันตราย: โครงโลหะของ ${c.label} มีแรงดันสัมผัส ${info.touchV.toFixed(0)} V (เกิน 50 V) — ต้องมี RCD ตัด หรือลดความต้านทานหลักดิน`
+          : `อันตราย: โครงโลหะของ ${c.label} มีไฟ ${info.touchV.toFixed(0)} V แต่ไม่ได้ต่อสายดิน — ถ้าคนแตะจะถูกไฟดูด`);
+      }
     }
     comps[c.id] = info;
   }
-  // กระแสผ่านอุปกรณ์ = ค่ามากสุดของแต่ละขั้ว (เบรกเกอร์ 2P มีกระแสผ่านทั้งขั้ว L และ N)
-  for (const [lk, I] of linkI) {
-    const id = lk.slice(0, lk.lastIndexOf('|'));
-    if (!comps[id]) continue;
-    comps[id].I = Math.max(comps[id].I, I);
-  }
+
+  // ---- ใช้งานเกินพิกัด (ยังไม่ถึงจุดทริป) ----
   for (const c of circuit.comps) {
-    if (DEFS[c.type]?.meterKind === 'A') comps[c.id].on = !!live && potential(key(c.id, 'L_in')) === 'L';
+    if (!prot(c, states[c.id]).oc || !states[c.id].on) continue;
+    const I = an?.devI[c.id] || 0, In = Number(c.props.rating);
+    if (I > 1.13 * In) warnings.push(`${c.label}: กระแส ${I.toFixed(1)} A = ${(I / In).toFixed(2)} เท่าของพิกัด ${In} A — จะทริปจากความร้อนภายในประมาณ 1 ชั่วโมง`);
+    else if (I > In) warnings.push(`${c.label}: กระแส ${I.toFixed(1)} A เกินพิกัด ${In} A เล็กน้อย`);
   }
+  const totalI = an ? Math.abs(an.totalI) : 0;
+  if (live && totalI > meterMaxA(meter)) warnings.push(`กระแสรวม ${totalI.toFixed(1)} A เกินขนาดมิเตอร์ ${meter.props.rating} — ควรขอเพิ่มขนาดมิเตอร์`);
+
+  // ---- Ib ≤ In ≤ Iz และระบบสายดิน ----
+  if (meter) {
+    const checks = designChecks(circuit, states, meter, an, kinds, warnings, notes);
+    for (const [id, ch] of Object.entries(checks)) if (comps[id]) comps[id].check = ch;
+  }
+
   if (!meter) warnings.push('ยังไม่มีมิเตอร์ไฟ (แหล่งจ่าย) บนกระดาน');
   else if (!live) warnings.push('ไฟดับทั้งบ้าน: ฟิวส์/สายเมนการไฟฟ้าขาดจากการลัดวงจรที่ไม่มีเบรกเกอร์ป้องกัน — กดรีเซ็ตที่มิเตอร์');
 
-  return { hasSource: !!live, states, events, warnings, terminals, wires, comps, totalI, totalP };
+  const voltages = {};
+  for (const k of g.dsu.p.keys()) voltages[k] = volt(k);
+  voltages[TE] = an ? Vte : null;
+
+  return { hasSource: live, states, events, warnings, notes, terminals, voltages, wires, comps, totalI, totalP };
+}
+
+// ---------- ตรวจการออกแบบ: Ib ≤ In ≤ Iz และ TN-C-S ----------
+function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
+  const Lk = key(meter.id, 'L_out'), Nk = key(meter.id, 'N_out');
+  const label = (id) => circuit.comps.find((c) => c.id === id)?.label || id;
+  // สถานะ "ปกติ": อุปกรณ์ป้องกันสับขึ้นทุกตัว และไม่มีความผิดปกติจำลอง
+  const base = {};
+  for (const c of circuit.comps) {
+    const s = { ...(states[c.id] || {}) };
+    if (DEFS[c.type]?.protect) s.on = true;
+    if (DEFS[c.type]?.faults) s.fault = null;
+    if (c.type === 'meter') s.blown = false;
+    base[c.id] = s;
+  }
+  const gb = buildGraph(circuit, base);
+  const checks = {};
+
+  if (gb.dsu.find(Lk) !== gb.dsu.find(Nk)) {
+    // สายเฟสที่แต่ละตัวป้องกันดูแลเอง (มีไฟเมื่อสับขึ้น ไม่มีไฟเมื่อสับลง ไม่นับวงจรของลูกย่อยถัดไป)
+    const liveSet = (gr) => new Set(circuit.wires.filter((w) => gr.dsu.find(key(w.from.c, w.from.t)) === gr.dsu.find(Lk)).map((w) => w.id));
+    const all = liveSet(gb);
+    const ocs = circuit.comps.filter((c) => prot(c, base[c.id]).oc);
+    const W = new Map();
+    for (const c of ocs) {
+      const off = liveSet(buildGraph(circuit, { ...base, [c.id]: { ...base[c.id], on: false } }));
+      W.set(c.id, new Set([...all].filter((id) => !off.has(id))));
+    }
+    for (const c of ocs) {
+      const wc = W.get(c.id), mine = new Set(wc);
+      for (const d of ocs) {
+        const wd = W.get(d.id);
+        if (d !== c && wd.size && wd.size < wc.size && [...wd].every((id) => wc.has(id))) wd.forEach((id) => mine.delete(id));
+      }
+      const ws = circuit.wires.filter((w) => mine.has(w.id));
+      if (!ws.length) continue;
+      const Iz = Math.min(...ws.map(wireIz));
+      const In = Number(c.props.rating);
+      const Ib = an?.devI[c.id] || 0;
+      checks[c.id] = { Ib, In, Iz, ok: Ib <= In && In <= Iz, wires: ws.map((w) => w.id) };
+      if (In > Iz) warnings.push(`${label(c.id)}: พิกัด In ${In} A มากกว่า Iz ของสาย ≈ ${Iz} A (ไม่ผ่าน Ib ≤ In ≤ Iz) — สายจะร้อนเกินก่อนเบรกเกอร์ตัด ควรลดขนาดเบรกเกอร์หรือเพิ่มขนาดสาย`);
+    }
+  }
+
+  // ---- จุดต่อ N-G (Main Bonding) ระบบ TN-C-S ----
+  const kindOf = (end) => kinds.get(key(end.c, end.t));
+  const bonds = [];
+  for (const w of circuit.wires) {
+    const ka = kindOf(w.from), kb = kindOf(w.to);
+    if (ka === 'N' && kb === 'G') bonds.push({ w, n: key(w.from.c, w.from.t) });
+    else if (ka === 'G' && kb === 'N') bonds.push({ w, n: key(w.to.c, w.to.t) });
+  }
+  const rods = circuit.comps.filter((c) => DEFS[c.type]?.earth);
+  const cus = circuit.comps.filter((c) => c.type === 'consumer_unit');
+  const earthUsed = circuit.wires.some((w) => kindOf(w.from) === 'G' || kindOf(w.to) === 'G');
+  const rodRoots = new Set(rods.map((r) => gb.dsu.find(key(r.id, 'E'))));
+  if (earthUsed && !rods.length) warnings.push('ยังไม่มีหลักดิน (Earth Rod) — ระบบสายดินต้องต่อลงหลักดิน');
+  if (rods.length && cus.length && !cus.some((cu) => rodRoots.has(gb.dsu.find(key(cu.id, 'G1'))))) {
+    warnings.push('บาร์ G ในตู้ยังไม่ได้ต่อลงหลักดิน');
+  }
+  if (earthUsed || rods.length) {
+    if (!bonds.length) warnings.push('ยังไม่มีจุดต่อ N-G (Main Bonding) — ระบบ TN-C-S ต้องต่อ N กับ G 1 จุดที่ตู้เมน ก่อนเข้า RCD');
+    else {
+      if (bonds.length > 1) warnings.push(`มีจุดต่อ N-G ${bonds.length} จุด — ระบบ TN-C-S ต้องมีเพียง 1 จุดที่ตู้เมน (จุดที่เกินทำให้กระแสนิวทรัลไหลในสายดิน)`);
+      const rcdOpen = {};
+      for (const c of circuit.comps) rcdOpen[c.id] = prot(c, base[c.id]).rcd ? { ...base[c.id], on: false } : base[c.id];
+      const gx = buildGraph(circuit, rcdOpen, new Set(bonds.map((b) => b.w.id)));
+      const after = bonds.filter((b) => gx.dsu.find(b.n) !== gx.dsu.find(Nk));
+      if (after.length) warnings.push('จุดต่อ N-G อยู่หลัง RCD — กระแสนิวทรัลบางส่วนไหลกลับทางสายดินโดยไม่ผ่าน RCD ทำให้ RCD ตัดเอง ต้องย้ายไปต่อก่อน RCD');
+      else if (bonds.length === 1) notes.push('จุดต่อ N-G มี 1 จุด อยู่ก่อน RCD ถูกต้องตามระบบ TN-C-S');
+    }
+  }
+  // ---- เต้ารับ/เครื่องใช้ที่ยังไม่ได้ต่อสายดิน ----
+  const cuGRoots = new Set(cus.map((cu) => gb.dsu.find(key(cu.id, 'G1'))));
+  for (const c of circuit.comps) {
+    if (!DEFS[c.type]?.faults) continue;
+    const Lc = key(c.id, 'L');
+    const fed = circuit.wires.some((w) => key(w.from.c, w.from.t) === Lc || key(w.to.c, w.to.t) === Lc);
+    if (!fed) continue;
+    const r = gb.dsu.find(key(c.id, 'G'));
+    if (!rodRoots.has(r) && !cuGRoots.has(r)) warnings.push(`${label(c.id)} ยังไม่ได้ต่อสายดิน (ขา G) — ถ้าไฟรั่วลงโครงเครื่อง คนแตะจะถูกไฟดูด`);
+  }
+  return checks;
 }
 
 // สถานะของอุปกรณ์ที่ solver เปลี่ยน (เช่นเบรกเกอร์ทริป) เทียบกับเดิม
@@ -217,4 +497,11 @@ export function changedStates(circuit, result) {
     if (JSON.stringify(c.state || {}) !== JSON.stringify(result.states[c.id] || {})) out.push(c.id);
   }
   return out;
+}
+
+// เครื่องวัดแรงดัน: แรงดันระหว่าง 2 จุด (null = จุดลอย ไม่ต่อกับอะไร วัดค่าไม่ได้)
+export function probeVoltage(result, k1, k2) {
+  const a = result?.voltages?.[k1], b = result?.voltages?.[k2];
+  if (a === null || a === undefined || b === null || b === undefined) return null;
+  return Math.abs(a - b);
 }

@@ -3,6 +3,7 @@ import { DEFS, PALETTE, WIRE_TYPES, WIRE_SIZES, WIRE_IZ, IZ_NOTE, LOAD_KINDS, te
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const fmtA = (I) => (I >= 10 ? I.toFixed(1) : I.toFixed(2));
+const TRIP_TXT = { short: 'ลัดวงจร', magnetic: 'กระแสสูงทันที', overload: 'ใช้ไฟเกิน/ความร้อน', leak: 'ไฟรั่ว' };
 
 // ---------- Palette ----------
 export function buildPalette(el, onPick) {
@@ -46,7 +47,7 @@ function compPanel(el, store, c, sim, act) {
   const info = sim?.comps[c.id] || {};
   const s = c.state || {};
   let status = '';
-  if (def.toggle === 'onoff') status = s.tripped ? `<span class="badge warn">ทริป (ลัดวงจร)</span>` : s.on ? '<span class="badge ok">ON</span>' : '<span class="badge off">OFF</span>';
+  if (def.toggle === 'onoff') status = s.tripped ? `<span class="badge warn">ทริป (${TRIP_TXT[s.tripped] || s.tripped})</span>` : s.on ? '<span class="badge ok">ON</span>' : '<span class="badge off">OFF</span>';
   if (def.toggle === 'pos2') status = `<span class="badge">ตำแหน่ง ${s.pos}</span>`;
   if (c.type === 'meter') status = s.blown ? '<span class="badge warn">ฟิวส์การไฟฟ้าขาด</span>' : sim?.hasSource ? '<span class="badge ok">จ่ายไฟ</span>' : '';
   if (def.loads({ ...c, state: s }).length || def.faults) status += info.on ? ` <span class="badge ok">ทำงาน ${fmtA(info.I)} A</span>` : ' <span class="badge off">ไม่ได้รับไฟ</span>';
@@ -64,15 +65,23 @@ function compPanel(el, store, c, sim, act) {
     faults = `<div class="sec-title">จำลองความผิดปกติ</div><div class="btn-row">
       <button data-act="fault" data-v="shortLN" class="btn danger ${s.fault === 'shortLN' ? 'active' : ''}">ลัดวงจร L-N</button>
       <button data-act="fault" data-v="shortLG" class="btn danger ${s.fault === 'shortLG' ? 'active' : ''}">ลัดวงจร L-G</button>
-      <button class="btn" disabled title="เปิดใช้ในช่วง 2">ไฟรั่ว 35 mA (ช่วง 2)</button>
+      <button data-act="fault" data-v="leak" class="btn danger ${s.fault === 'leak' ? 'active' : ''}">ไฟรั่ว 35 mA ลงโครง</button>
       <button data-act="fault" data-v="" class="btn">ยกเลิก</button></div>`;
   }
   const reading = def.meterKind === 'V' ? `<div class="reading">${info.V || 0} V</div>` : def.meterKind === 'A' ? `<div class="reading">${fmtA(info.I || 0)} A</div>` : '';
   const thru = def.protect || def.toggle ? `<div class="note">กระแสผ่านอุปกรณ์: ${fmtA(info.I || 0)} A</div>` : '';
+  const leakRow = info.leak !== undefined ? `<div class="kv"><span>กระแสรั่วที่ RCD วัดได้</span><b>${(info.leak * 1000).toFixed(1)} mA</b></div>` : '';
+  const ck = info.check;
+  const checkRow = ck ? `<div class="check ${ck.ok ? 'ok' : 'bad'}"><b>Ib ≤ In ≤ Iz ${ck.ok ? 'ผ่าน' : 'ไม่ผ่าน'}</b>
+      <span>Ib (ใช้จริง) ${fmtA(ck.Ib)} A ${ck.Ib <= ck.In ? '≤' : '>'} In ${ck.In} A ${ck.In <= ck.Iz ? '≤' : '>'} Iz สาย ≈ ${ck.Iz} A<span class="star" title="${esc(IZ_NOTE)}">*</span></span></div>` : '';
+  const loadRows = info.on && info.V && !def.meterKind ? `<div class="kv"><span>แรงดันที่เครื่อง</span><b>${info.V.toFixed(1)} V</b></div>
+      <div class="kv"><span>แรงดันตกจากมิเตอร์</span><b class="${info.vdrop > 5 ? 'bad-txt' : ''}">${info.vdrop.toFixed(2)} %</b></div>
+      <div class="kv"><span>กำลังไฟจริง</span><b>${(info.P || 0).toFixed(0)} W</b></div>` : '';
+  const touchRow = def.faults && info.touchV > 1 ? `<div class="kv"><span>แรงดันสัมผัสที่โครง</span><b class="${info.touchV > 50 ? 'bad-txt' : ''}">${info.touchV.toFixed(0)} V</b></div>` : '';
 
   el.innerHTML = `<div class="p-head"><div class="p-type">${esc(def.name)}</div>${status}</div>
     ${field('ชื่อเรียก', `<input data-label value="${esc(c.label)}" maxlength="16">`)}
-    ${propsHtml}${reading}${din}${cuInfo}${thru}
+    ${propsHtml}${reading}${din}${cuInfo}${thru}${leakRow}${checkRow}${loadRows}${touchRow}
     ${ctrl ? `<div class="btn-row">${ctrl}</div>` : ''}${faults}
     <div class="btn-row foot">
       ${def.noRotate || def.din ? '' : '<button data-act="rotate" class="btn">หมุน (R)</button>'}
@@ -104,14 +113,19 @@ function wirePanel(el, store, w, sim, act) {
   const iz = WIRE_IZ[w.props.size];
   el.innerHTML = `<div class="p-head"><div class="p-type">สายไฟ</div>
       ${st.live ? '<span class="badge live">มีไฟ (L)</span>' : st.neutral ? '<span class="badge">นิวทรัล</span>' : '<span class="badge off">ไม่มีไฟ</span>'}
-      ${st.I > 0 ? `<span class="badge ok">${fmtA(st.I)} A</span>` : ''}</div>
+      ${st.I > 0 ? `<span class="badge ${st.heat === 'hot' ? 'warn' : 'ok'}">${fmtA(st.I)} A</span>` : ''}</div>
     <div class="note">จาก ${esc(a?.label)} · ${esc(ta?.label)} → ${esc(b?.label)} · ${esc(tb?.label)}</div>
     ${field('ชนิด / สี', `<select data-w="type">${Object.entries(WIRE_TYPES).map(([k, v]) => `<option value="${k}" ${k === w.props.type ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
     ${field('ขนาดสาย (mm²)', `<select data-w="size">${WIRE_SIZES.map((v) => `<option value="${v}" ${Number(w.props.size) === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
     ${field('ความยาวสาย (m)', `<input data-w="length" type="number" min="0.1" max="500" step="0.5" value="${esc(w.props.length)}">`)}
-    <div class="note">Iz โดยประมาณ ≈ ${iz ? `${iz[0]}–${iz[1]} A` : '-'} <span class="star" title="${esc(IZ_NOTE)}">*</span></div>
+    <div class="sec-title">ค่าที่คำนวณได้</div>
+    <div class="kv"><span>กระแสในสาย (แคลมป์)</span><b>${fmtA(st.I || 0)} A</b></div>
+    <div class="kv"><span>ความต้านทานสาย</span><b>${(st.R || 0).toFixed(3)} Ω</b></div>
+    <div class="kv"><span>แรงดันตกในสายเส้นนี้</span><b>${(st.Vd || 0).toFixed(2)} V</b></div>
+    <div class="kv"><span>ใช้ไปของพิกัด Iz</span><b class="${st.heat === 'hot' ? 'bad-txt' : st.heat === 'warm' ? 'warn-txt2' : ''}">${((st.ratio || 0) * 100).toFixed(0)} %</b></div>
+    <div class="kv"><span>อุณหภูมิสายโดยประมาณ</span><b class="${st.heat === 'hot' ? 'bad-txt' : ''}">${(st.temp || 40).toFixed(0)} °C</b></div>
+    <div class="note">Iz โดยประมาณ ≈ ${iz ? `${iz[0]}–${iz[1]} A` : '-'} <span class="star" title="${esc(IZ_NOTE)}">*</span> · ฉนวน PVC ทนได้ 70°C</div>
     <div class="note small-note">* ${esc(IZ_NOTE)}</div>
-    <div class="hint">การตรวจ Ib ≤ In ≤ Iz, สายร้อน และแรงดันตก จะเปิดใช้ในช่วง 2</div>
     <div class="btn-row foot"><button data-act="delete" class="btn danger-outline">ลบสาย (Delete)</button></div>`;
   el.querySelectorAll('[data-w]').forEach((inp) => inp.addEventListener('change', () => {
     let v = inp.value;
@@ -131,7 +145,8 @@ function boardPanel(el, store, sim) {
     <div class="kv"><span>โหลดที่ทำงาน</span><b>${loads.length}</b></div>
     <div class="kv"><span>กำลังไฟรวม</span><b>${(sim?.totalP || 0).toFixed(0)} W</b></div>
     <div class="kv"><span>กระแสรวม (โดยประมาณ)</span><b>${fmtA(sim?.totalI || 0)} A</b></div>
-    ${(sim?.warnings || []).map((w) => `<div class="warn-box">${esc(w)}</div>`).join('')}
+    ${(sim?.warnings || []).map((w) => `<div class="warn-box ${w.startsWith('อันตราย') ? 'danger' : ''}">${esc(w)}</div>`).join('')}
+    ${(sim?.notes || []).map((w) => `<div class="ok-box">${esc(w)}</div>`).join('')}
     <div class="sec-title">วิธีใช้ย่อ</div>
     <ul class="help">
       <li>คลิกอุปกรณ์ในแถบซ้าย แล้วคลิกบนกระดานเพื่อวาง</li>
@@ -140,6 +155,9 @@ function boardPanel(el, store, sim) {
       <li>ดับเบิลคลิกเบรกเกอร์/สวิตช์ เพื่อสับหรือโยก</li>
       <li>Space + ลาก = เลื่อนกระดาน · Scroll = ซูม</li>
       <li>Ctrl+Z ย้อนกลับ · Ctrl+Y ทำซ้ำ · Delete ลบ · R หมุน</li>
+      <li>แคลมป์มิเตอร์ (C): คลิกสายเพื่ออ่านกระแส</li>
+      <li>โวลต์มิเตอร์ (V): คลิกขั้วที่ 1 แล้วขั้วที่ 2 เพื่ออ่านแรงดัน</li>
+      <li>จุดต่อ N-G (TN-C-S): เดินสายจาก N ก่อน RCD ไปบาร์ G 1 จุด</li>
     </ul>
     <div class="note small-note">* ${esc(IZ_NOTE)}</div>`;
 }

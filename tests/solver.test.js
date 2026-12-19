@@ -1,4 +1,4 @@
-// Unit Test ของแกนจำลองไฟฟ้า — รันด้วย:  node --test tests/
+// Unit Test ของแกนจำลองไฟฟ้า — รันด้วย:  npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { solve } from '../js/solver.js';
@@ -44,8 +44,8 @@ test('วงจรหลอดไฟพื้นฐาน: หลอดติด
   assert.equal(r.hasSource, true);
   assert.equal(r.comps[lamp].on, true);
   assert.equal(r.wires[wl].live, true);
-  assert.ok(Math.abs(r.comps[lamp].I - 100 / 220) < 1e-9);
-  assert.ok(Math.abs(r.wires[wl].I - 100 / 220) < 1e-9);
+  assert.ok(Math.abs(r.comps[lamp].I - 100 / 220) < 0.03 * 100 / 220); // ต่างได้เล็กน้อยจากแรงดันตกในสาย
+  assert.ok(Math.abs(r.wires[wl].I - r.comps[lamp].I) < 1e-6);
   assert.equal(r.events.length, 0);
 });
 
@@ -162,10 +162,10 @@ test('กระแสรวมผ่านเมนเบรกเกอร์ =
   c.wire(cb1, 'L_out', h1, 'L'); c.wire(cu, 'N2', h1, 'N');
   c.wire(cb2, 'L_out', ld, 'L'); c.wire(cu, 'N3', ld, 'N');
   const r = solve(c);
-  assert.ok(Math.abs(r.totalI - 6) < 1e-9);
-  assert.ok(Math.abs(r.comps[mb].I - 6) < 1e-9);
-  assert.ok(Math.abs(r.comps[am].I - 6) < 1e-9);
-  assert.ok(Math.abs(r.comps[cb2].I - 5) < 1e-9);
+  assert.ok(Math.abs(r.totalI - 6) < 0.03 * 6);
+  assert.ok(Math.abs(r.comps[mb].I - r.totalI) < 1e-6);
+  assert.ok(Math.abs(r.comps[am].I - r.totalI) < 1e-6);
+  assert.ok(Math.abs(r.comps[cb2].I - 5) < 0.03 * 5);
 });
 
 test('ต่อขั้ว L ของโหลดเข้ากับ N กลับข้าง ก็ยังทำงาน (ไฟ AC) และหลอดไม่ติดถ้าขาดสาย N', () => {

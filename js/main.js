@@ -1,7 +1,7 @@
 // main.js — จุดเริ่มโปรแกรม: เชื่อมข้อมูล แกนจำลอง หน้าจอ และปุ่มต่าง ๆ เข้าด้วยกัน
 import { Store, emptyDoc } from './model.js';
-import { DEFS, LOAD_KINDS } from './catalog.js';
-import { solve, changedStates } from './solver.js';
+import { DEFS, LOAD_KINDS, termWorld } from './catalog.js';
+import { solve, changedStates, probeVoltage, key, TRUE_EARTH } from './solver.js';
 import { renderBoard, renderOverlay } from './render.js';
 import { Editor } from './editor.js';
 import { buildPalette, renderProperties } from './panels.js';
@@ -39,9 +39,7 @@ function simulate() {
       comps.add(ev.id);
       const c = store.comp(ev.id);
       const where = (ev.comps || []).map((id) => store.comp(id)?.label).filter(Boolean);
-      const msg = ev.type === 'trip'
-        ? `${c?.label} ทริปทันที (Magnetic Trip) เพราะลัดวงจร${where.length ? ' · เส้นทางผ่าน ' + where.join(', ') : ''}`
-        : 'ลัดวงจรโดยไม่มีเบรกเกอร์ป้องกัน → ฟิวส์การไฟฟ้าขาด ไฟดับทั้งบ้าน';
+      const msg = eventText(ev, c, where);
       addLog(msg, 'danger');
       toast(msg, 'danger');
     }
@@ -51,14 +49,65 @@ function simulate() {
   }
 }
 
+// ข้อความอธิบายเหตุการณ์ทริป
+function eventText(ev, c, where) {
+  const I = ev.I || 0;
+  if (ev.type === 'blown') return `ลัดวงจรโดยไม่มีเบรกเกอร์ป้องกัน (กระแสประมาณ ${I.toFixed(0)} A) → ฟิวส์การไฟฟ้าขาด ไฟดับทั้งบ้าน`;
+  switch (ev.cause) {
+    case 'short': return `${c?.label} ทริปทันที (Magnetic Trip) เพราะลัดวงจร กระแสประมาณ ${I.toFixed(0)} A${where.length ? ' · เส้นทางผ่าน ' + where.join(', ') : ''}`;
+    case 'magnetic': return `${c?.label} ทริปทันที (Magnetic Trip) กระแส ${I.toFixed(0)} A = ${(I / ev.In).toFixed(1)} เท่าของพิกัด ${ev.In} A`;
+    case 'overload': return `${c?.label} ทริปจากความร้อน (Thermal Trip) ใช้ไฟ ${I.toFixed(1)} A = ${(I / ev.In).toFixed(2)} เท่าของพิกัด ${ev.In} A`;
+    case 'leak': return `${c?.label} ตัดไฟรั่ว กระแสรั่ว ${(I * 1000).toFixed(0)} mA ≥ ความไว ${ev.sens} mA${where.length ? ' · จาก ' + where.join(', ') : ''}`;
+    default: return `${c?.label} ทริป`;
+  }
+}
+
+// ---------- เครื่องมือวัด (แคลมป์ / โวลต์มิเตอร์) ----------
+function updateProbe() {
+  const el = $('#probe');
+  const pr = editor.mode === 'probe' ? editor.probe : null;
+  ui.probeWire = pr?.kind === 'clamp' ? pr.wire : null;
+  if (!pr) { el.hidden = true; return; }
+  el.hidden = false;
+  const name = (t) => { const c = store.comp(t.c); return c ? `${c.label} · ${termWorld(c, t.t)?.label}` : '?'; };
+  let big = '—', sub = '';
+  if (pr.kind === 'clamp') {
+    const w = pr.wire && store.wire(pr.wire);
+    if (!w) { sub = 'คลิกที่สายไฟเพื่อหนีบแคลมป์'; pr.text = ''; }
+    else {
+      const st = sim?.wires[w.id] || {};
+      big = `${(st.I || 0) >= 10 ? st.I.toFixed(1) : (st.I || 0).toFixed(2)} A`;
+      sub = `สาย ${store.comp(w.from.c)?.label} → ${store.comp(w.to.c)?.label} · ${w.props.size} mm²`;
+      if (st.I > 0 && st.I < 0.1) big = `${(st.I * 1000).toFixed(1)} mA`;
+      pr.text = big;
+    }
+  } else {
+    if (!pr.a) sub = 'คลิกขั้วแรก (สายวัดสีแดง)';
+    else if (!pr.b) sub = `แดง: ${name(pr.a)} — คลิกขั้วที่สอง (สายวัดสีดำ)`;
+    else {
+      const ref = (t) => { const c = store.comp(t.c); return c && DEFS[c.type].earth ? TRUE_EARTH : key(t.c, t.t); };
+      const v = probeVoltage(sim, ref(pr.a), ref(pr.b));
+      big = v === null ? 'OL' : `${v.toFixed(1)} V`;
+      sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${v === null ? ' · จุดลอย ไม่ได้ต่อกับวงจร' : ''}`;
+    }
+  }
+  el.innerHTML = `<div class="probe-title">${pr.kind === 'clamp' ? 'แคลมป์มิเตอร์' : 'โวลต์มิเตอร์'}</div>
+    <div class="probe-big">${big}</div><div class="probe-sub">${sub.replace(/</g, '&lt;')}</div>
+    <button class="tb" id="probe-close">ปิด (Esc)</button>`;
+  $('#probe-close').onclick = () => editor.cancel();
+}
+
 // ---------- วาดทุกส่วนใหม่ ----------
 function refresh(opts = {}) {
   if (opts.solve !== false) simulate();
   applyView();
+  updateProbe();
   renderBoard(layers, store, sim, ui);
   renderOverlay(overlayLayer, store, editor);
   renderProperties($('#props'), store, sim, actions);
   if (tab === 'ls') renderLoadSchedule($('#ls-view'), store, sim);
+  $('#btn-clamp').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'clamp');
+  $('#btn-volt').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'volt');
   $('#btn-undo').disabled = !store.undoStack.length;
   $('#btn-redo').disabled = !store.redoStack.length;
   $('#power-state').textContent = sim?.hasSource ? `มีไฟเข้า · ${sim.totalI.toFixed(2)} A` : 'ไม่มีไฟ';
@@ -131,7 +180,7 @@ function addLog(msg, kind = '') {
 // ---------- ตัวควบคุมกระดาน ----------
 const editor = new Editor(svg, store, {
   changed: (o) => refresh(o),
-  overlay: () => renderOverlay(overlayLayer, store, editor),
+  overlay: () => { updateProbe(); renderOverlay(overlayLayer, store, editor); },
   status, toggle: (c) => actions.toggle(c), rotate: (c) => actions.rotate(c),
   deleteSelection: () => actions.deleteSelection(),
   undo: () => { if (store.undo()) { editor.cancel(); refresh(); status('ย้อนกลับ (Ctrl+Z)'); } },
@@ -158,6 +207,8 @@ $('#file-import').addEventListener('change', async (e) => {
     addLog(`นำเข้าไฟล์ ${f.name}`); status('นำเข้าไฟล์เรียบร้อย');
   } catch (err) { toast('นำเข้าไม่ได้: ' + err.message, 'danger'); }
 });
+$('#btn-clamp').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'clamp' ? editor.cancel() : editor.startProbe('clamp')));
+$('#btn-volt').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'volt' ? editor.cancel() : editor.startProbe('volt')));
 $('#btn-undo').addEventListener('click', () => editor.hooks.undo());
 $('#btn-redo').addEventListener('click', () => editor.hooks.redo());
 $('#btn-fit').addEventListener('click', () => { fitView(); refresh({ solve: false }); });

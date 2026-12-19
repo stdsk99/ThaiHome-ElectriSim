@@ -168,3 +168,23 @@ table.ls th { background: #f1f4f8; }
 table.ls td.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.ls tfoot td { font-weight: 700; background: #fafbfc; }
 .muted { color: var(--muted); }
+
+/* ---------- ช่วง 2: สายร้อน เครื่องมือวัด ผลตรวจ ---------- */
+.wire.warm .wire-glow { stroke: rgba(243, 156, 18, .55); }
+.wire.hot .wire-glow { stroke: rgba(230, 60, 0, .9); stroke-width: 14; animation: blink 1s step-end infinite; }
+.wire.probed .wire-sel { stroke: rgba(142, 68, 173, .35); }
+#board.probing { cursor: crosshair; }
+.clamp-ring { fill: none; stroke: #8e44ad; stroke-width: 4; }
+.probe-dot { stroke: #fff; stroke-width: 2; pointer-events: none; }
+.probe-dot.red { fill: #e74c3c; } .probe-dot.black { fill: #222; }
+#board text.probe-lbl { fill: #6c3483; font-weight: 700; }
+.probe { position: absolute; right: 16px; bottom: 44px; width: 240px; background: #2b2b2b; color: #fff; border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.3); z-index: 5; }
+.probe-title { font-size: 12px; color: #f1c40f; font-weight: 700; }
+.probe-big { font-family: ui-monospace, Consolas, monospace; font-size: 30px; background: #c8d6b9; color: #1d2b12; border-radius: 6px; padding: 4px 10px; margin: 6px 0; text-align: right; }
+.probe-sub { font-size: 12px; color: #ddd; margin-bottom: 8px; }
+.tb.active { background: var(--accent); color: #fff; }
+.check { border-radius: 6px; padding: 6px 8px; margin: 8px 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.check.ok { background: #e6f6ec; border-left: 3px solid var(--ok); } .check.bad { background: #fdecea; border-left: 3px solid var(--danger); }
+.ok-box { background: #e6f6ec; border-left: 3px solid var(--ok); padding: 6px 8px; font-size: 12px; margin: 8px 0; }
+.warn-box.danger { background: #fdecea; border-left-color: var(--danger); font-weight: 600; }
+.bad-txt { color: var(--danger); } .warn-txt2 { color: var(--warn); }
