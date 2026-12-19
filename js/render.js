@@ -29,8 +29,8 @@ export function wirePoints(store, w) {
 function lever(on, tripped, x = 0) {
   const col = tripped ? '#f39c12' : on ? '#27ae60' : '#c0392b';
   const y = tripped ? -8 : on ? -17 : 1;
-  return `<rect x="${x - 7}" y="-19" width="14" height="36" rx="3" class="lever-slot"/>
-    <rect x="${x - 6}" y="${y}" width="12" height="15" rx="2" fill="${col}"/>`;
+  return `<g data-toggle="1" class="toggle-hit"><title>คลิกเพื่อสับ${tripped ? ' (รีเซ็ตจากทริป)' : on ? 'ลง (OFF)' : 'ขึ้น (ON)'}</title><rect x="${x - 7}" y="-19" width="14" height="36" rx="3" class="lever-slot"/>
+    <rect x="${x - 6}" y="${y}" width="12" height="15" rx="2" fill="${col}"/></g>`;
 }
 // หน้าอุปกรณ์ราง DIN แบบเหมือนจริง: บล็อกขั้วสกรูบน/ล่าง ป้ายพิกัด ป้ายชื่อด้านใน (ไม่ทับขั้ว)
 function dinBody(w, title, sub, c, opts = {}) {
@@ -208,10 +208,11 @@ export function switchArt(kind, st, labels) {
       <rect x="-20" y="-30" width="40" height="60" rx="5" class="body sw-plate"/>
       <rect x="-15" y="-25" width="30" height="50" rx="3" class="sw-frame"/>
       <circle cx="0" cy="-27.5" r="1.6" class="sw-screw"/><circle cx="0" cy="27.5" r="1.6" class="sw-screw"/>
+      <g data-toggle="1" class="toggle-hit">${labels ? `<title>คลิกเพื่อ${on ? 'ปิด' : 'เปิด'}สวิตช์</title>` : ''}
       <rect x="-10" y="-19" width="20" height="38" rx="3" class="sw-rocker"/>
       <rect x="-10" y="${on ? -19 : 0}" width="20" height="19" rx="3" class="sw-press"/>
       <rect x="-6" y="${on ? -15 : 11}" width="12" height="3" rx="1.5" class="sw-led"/>
-      ${labels ? `<text x="0" y="${on ? 13 : -6}" class="tiny b sw-txt">${on ? 'ON' : 'OFF'}</text>` : ''}
+      ${labels ? `<text x="0" y="${on ? 13 : -6}" class="tiny b sw-txt">${on ? 'ON' : 'OFF'}</text>` : ''}</g>
     </g>`;
   }
   const p2 = st.pos === 2, tx = p2 ? 20 : -20;
@@ -219,11 +220,12 @@ export function switchArt(kind, st, labels) {
     <rect x="-30" y="-30" width="60" height="60" rx="5" class="body sw-plate"/>
     <rect x="-25" y="-25" width="50" height="50" rx="3" class="sw-frame"/>
     <circle cx="-27.5" cy="0" r="1.6" class="sw-screw"/><circle cx="27.5" cy="0" r="1.6" class="sw-screw"/>
+    <g data-toggle="1" class="toggle-hit">${labels ? `<title>คลิกเพื่อโยกไปตำแหน่ง ${p2 ? 1 : 2}</title>` : ''}
     <rect x="-20" y="-22" width="40" height="44" rx="3" class="sw-rocker"/>
     <rect x="${p2 ? 0 : -20}" y="-22" width="20" height="44" rx="3" class="sw-press"/>
     <circle cx="0" cy="-15" r="2.6" class="dot"/><circle cx="-12" cy="15" r="2.6" class="dot"/><circle cx="12" cy="15" r="2.6" class="dot"/>
     <line x1="0" y1="-15" x2="${tx * 0.6}" y2="15" class="sw-blade"/>
-    ${labels ? '<text x="-12" y="4" class="tiny b">1</text><text x="12" y="4" class="tiny b">2</text>' : '<path d="M-17 -18 l3 -3 l3 3 M11 18 l3 3 l3 -3" class="sw-arrow"/>'}
+    ${labels ? '<text x="-12" y="4" class="tiny b">1</text><text x="12" y="4" class="tiny b">2</text>' : '<path d="M-17 -18 l3 -3 l3 3 M11 18 l3 3 l3 -3" class="sw-arrow"/>'}</g>
   </g>`;
 }
 // เต้ารับมีกราวด์ 3 ขาแบบเหมือนจริง (กรอบ 60×60 ก่อนขยาย): ขาแบน 2 รู + รูกราวด์กลม · รูเรืองแสงเมื่อมีไฟ

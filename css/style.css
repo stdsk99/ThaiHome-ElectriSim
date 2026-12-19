@@ -128,6 +128,9 @@ button, select, input { font-family: inherit; font-size: 13px; }
 .bar-n { fill: #a9c8f0; stroke: #1e6fd9; } .bar-g { fill: #b6e3bf; stroke: #1f9d3a; }
 .din { fill: #ffffff; stroke: #34495e; stroke-width: 1.5; }
 .lever-slot { fill: #e3e7ec; stroke: #9aa5b1; }
+#board .toggle-hit { cursor: pointer; }
+#board .toggle-hit:hover .lever-slot, #board .toggle-hit:hover .sw-rocker { stroke: #0b63ce; stroke-width: 1.6; }
+#board.panning .toggle-hit { cursor: inherit; }
 .test-btn { fill: #f1c40f; stroke: #b7950b; }
 .spd-win { fill: #d8f3e3; stroke: #1f9d55; }
 .wago { fill: #fdf2e3; stroke: #e67e22; }

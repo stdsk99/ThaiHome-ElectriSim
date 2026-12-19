@@ -1,9 +1,9 @@
 // editor.js — การควบคุมด้วยเมาส์และคีย์บอร์ดบนกระดาน CAD
 // คลิกขั้ว → คลิกจุดหักมุม (หักฉาก 90°) → คลิกขั้วปลาย = เดินสาย
 // คีย์ลัด: Esc ยกเลิก, Backspace ลบมุมล่าสุด, R หมุน, Delete ลบ, Ctrl+Z ย้อนกลับ, Ctrl+Y ทำซ้ำ,
-//          ดับเบิลคลิกอุปกรณ์ = สับ/เปิด-ปิด
-// เลื่อนกระดาน: ลากพื้นที่ว่าง, Space+ลาก, ปุ่มกลางเมาส์, ปุ่มลูกศร (Shift = ก้าวใหญ่),
-//          ลูกกลิ้ง = ขึ้น-ลง, Shift+ลูกกลิ้ง = ซ้าย-ขวา, Ctrl+ลูกกลิ้ง = ซูม
+//          คลิกก้านเบรกเกอร์/ปุ่มกดสวิตช์ = สับ (ตัวที่ทริป = รีเซ็ต), ดับเบิลคลิกอุปกรณ์ = สับ/เปิด-ปิด
+// เลื่อนกระดาน: ลากพื้นที่ว่าง, Space+ลาก, ปุ่มกลางเมาส์, ปุ่มลูกศร (Shift = ก้าวใหญ่), Shift+ลูกกลิ้ง = ซ้าย-ขวา
+// ซูม: ลูกกลิ้ง (ตรงจุดที่เมาส์ชี้)
 import { DEFS, GRID, termWorld, suggestWireType, isPlugOn, BUS_MAINS } from './catalog.js';
 import { snap } from './model.js';
 
@@ -157,7 +157,9 @@ export class Editor {
     if (compEl) {
       const c = st.comp(compEl.dataset.comp);
       st.selection = { kind: 'comp', id: c.id };
-      this.drag = { id: c.id, ox: this.mouse[0] - c.x, oy: this.mouse[1] - c.y, recorded: false, moved: false };
+      // กดที่ก้านโยก/ปุ่มกด (data-toggle): ถ้าปล่อยโดยไม่ลากย้าย = สับอุปกรณ์
+      const toggle = !!e.target.closest('[data-toggle]');
+      this.drag = { id: c.id, ox: this.mouse[0] - c.x, oy: this.mouse[1] - c.y, recorded: false, moved: false, toggle };
       this.hooks.changed({ solve: false });
     } else if (wireEl) {
       st.selection = { kind: 'wire', id: wireEl.dataset.wire };
@@ -213,9 +215,10 @@ export class Editor {
     if (this.drag) {
       const c = this.store.comp(this.drag.id);
       if (c && this.drag.moved && DEFS[c.type].din) this.reportSeat(this.store.seatDin(c));
-      const moved = this.drag.moved;
+      const moved = this.drag.moved, toggle = this.drag.toggle;
       this.drag = null;
       if (moved) this.hooks.changed();
+      else if (toggle && c) this.hooks.toggle(c);
     }
   }
 
@@ -225,16 +228,14 @@ export class Editor {
     if (el) this.hooks.toggle(this.store.comp(el.dataset.comp));
   }
 
-  // ลูกกลิ้ง = เลื่อนขึ้น-ลง, Shift+ลูกกลิ้ง = เลื่อนซ้าย-ขวา, Ctrl+ลูกกลิ้ง (หรือบีบนิ้วบนทัชแพด) = ซูม
+  // ลูกกลิ้ง = ซูม (ตรงจุดที่เมาส์ชี้), Shift+ลูกกลิ้ง = เลื่อนซ้าย-ขวา,
+  // ปัดแนวนอนบนทัชแพด (deltaX) = เลื่อนซ้าย-ขวา
   onWheel(e) {
     e.preventDefault();
-    if (!(e.ctrlKey || e.metaKey)) {
-      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-      let dx = (e.deltaX || 0) * k, dy = (e.deltaY || 0) * k;
-      if (e.shiftKey && !dx) { dx = dy; dy = 0; }
-      if (dx || dy) this.panBy(dx, dy);
-      return;
-    }
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const dx = (e.deltaX || 0) * k, dy = (e.deltaY || 0) * k;
+    if (e.shiftKey && !(e.ctrlKey || e.metaKey)) { const h = dx || dy; if (h) this.panBy(h, 0); return; }
+    if (!(e.ctrlKey || e.metaKey) && Math.abs(dx) > Math.abs(dy)) { this.panBy(dx, 0); return; }
     const v = this.store.view, r = this.svg.getBoundingClientRect();
     const mx = e.clientX - r.left, my = e.clientY - r.top;
     if (!e.deltaY) return;
