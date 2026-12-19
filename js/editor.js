@@ -1,0 +1,222 @@
+// editor.js — การควบคุมด้วยเมาส์และคีย์บอร์ดบนกระดาน CAD
+// คลิกขั้ว → คลิกจุดหักมุม (หักฉาก 90°) → คลิกขั้วปลาย = เดินสาย
+// คีย์ลัด: Esc ยกเลิก, Backspace ลบมุมล่าสุด, R หมุน, Delete ลบ, Space+ลาก เลื่อนกระดาน,
+//          Scroll ซูม, Ctrl+Z ย้อนกลับ, Ctrl+Y ทำซ้ำ, ดับเบิลคลิกอุปกรณ์ = สับ/เปิด-ปิด
+import { DEFS, GRID, termWorld, suggestWireType } from './catalog.js';
+import { snap } from './model.js';
+
+export class Editor {
+  constructor(svg, store, hooks) {
+    this.svg = svg; this.store = store; this.hooks = hooks; // hooks: changed(opts), overlay(), status(msg), toggle(comp)
+    this.mode = 'select';
+    this.mouse = [0, 0];
+    this.draft = null; this.place = null; this.drag = null; this.pan = null;
+    this.space = false; this.hoverTerm = null;
+    this.bind();
+  }
+
+  // ---------- พิกัด ----------
+  toWorld(ev) {
+    const r = this.svg.getBoundingClientRect(), v = this.store.view;
+    return [(ev.clientX - r.left - v.x) / v.zoom, (ev.clientY - r.top - v.y) / v.zoom];
+  }
+  snapPt(p) { return [snap(p[0]), snap(p[1])]; }
+  // บังคับให้เส้นช่วงสุดท้ายเป็นแนวนอนหรือแนวตั้ง (หักฉาก 90°)
+  constrain(last, p) {
+    const s = this.snapPt(p);
+    return Math.abs(s[0] - last[0]) >= Math.abs(s[1] - last[1]) ? [s[0], last[1]] : [last[0], s[1]];
+  }
+  termFromEvent(ev) {
+    const el = ev.target.closest?.('[data-term]');
+    if (!el) return null;
+    const [c, t] = el.dataset.term.split('|');
+    return { c, t };
+  }
+
+  // ---------- โหมด ----------
+  startPlace(type, props) {
+    this.cancel();
+    this.mode = 'place';
+    this.place = { type, props: { ...props }, rot: 0 };
+    this.svg.classList.add('placing');
+    this.hooks.status(`วาง "${DEFS[type].name}" — คลิกบนกระดานเพื่อวาง · R = หมุน · Esc = ยกเลิก · กด Shift ค้างเพื่อวางต่อเนื่อง`);
+    this.hooks.overlay();
+  }
+  startWire(from) {
+    const c = this.store.comp(from.c);
+    const t = termWorld(c, from.t);
+    this.mode = 'wire';
+    this.draft = { from, pts: [], type: suggestWireType(t.kind) };
+    this.hooks.status('เดินสาย: คลิกจุดหักมุมบนกริด แล้วคลิกขั้วปลายทาง · Backspace = ลบมุมล่าสุด · Esc = ยกเลิก');
+    this.hooks.overlay();
+  }
+  finishWire(to) {
+    const d = this.draft;
+    if (to.c === d.from.c && to.t === d.from.t) return;
+    const exists = this.store.doc.wires.some((w) => (w.from.c === d.from.c && w.from.t === d.from.t && w.to.c === to.c && w.to.t === to.t) || (w.to.c === d.from.c && w.to.t === d.from.t && w.from.c === to.c && w.from.t === to.t));
+    if (exists) { this.hooks.status('มีสายเส้นนี้อยู่แล้ว'); return; }
+    this.store.record();
+    const w = this.store.addWire(d.from, to, d.pts.map((p) => [...p]), { type: d.type, size: d.type === 'L' || d.type === 'N' || d.type === 'G' ? 2.5 : 1.5, length: 10 });
+    this.store.selection = { kind: 'wire', id: w.id };
+    this.mode = 'select'; this.draft = null;
+    this.hooks.status('ต่อสายแล้ว — ปรับสี/ขนาด/ความยาวสายได้ที่แผง Properties ด้านขวา');
+    this.hooks.changed();
+  }
+  cancel() {
+    this.mode = 'select'; this.draft = null; this.place = null; this.drag = null;
+    this.svg.classList.remove('placing');
+    this.hooks.overlay();
+  }
+
+  // ---------- เหตุการณ์ ----------
+  bind() {
+    const svg = this.svg;
+    svg.addEventListener('pointerdown', (e) => this.onDown(e));
+    svg.addEventListener('pointermove', (e) => this.onMove(e));
+    window.addEventListener('pointerup', (e) => this.onUp(e));
+    svg.addEventListener('dblclick', (e) => this.onDbl(e));
+    svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    svg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (this.mode !== 'select') this.cancel(); });
+    window.addEventListener('keydown', (e) => this.onKey(e));
+    window.addEventListener('keyup', (e) => { if (e.code === 'Space') { this.space = false; svg.classList.remove('panning'); } });
+  }
+
+  onDown(e) {
+    const st = this.store;
+    this.mouse = this.toWorld(e);
+    if (e.button === 1 || this.space) {
+      this.pan = { sx: e.clientX, sy: e.clientY, vx: st.view.x, vy: st.view.y };
+      this.svg.classList.add('panning'); e.preventDefault(); return;
+    }
+    if (e.button !== 0) return;
+    const term = this.termFromEvent(e);
+
+    if (this.mode === 'place') {
+      const [x, y] = this.snapPt(this.mouse);
+      st.record();
+      const c = st.addComp(this.place.type, x, y, this.place.rot, this.place.props);
+      const def = DEFS[c.type];
+      if (def.din) this.reportSeat(st.seatDin(c));
+      st.selection = { kind: 'comp', id: c.id };
+      if (!e.shiftKey) this.cancel();
+      this.hooks.changed();
+      return;
+    }
+    if (this.mode === 'wire') {
+      if (term) { this.finishWire(term); return; }
+      const pts = this.draft.pts;
+      const a = termWorld(st.comp(this.draft.from.c), this.draft.from.t);
+      const last = pts.length ? pts[pts.length - 1] : [a.x, a.y];
+      const p = this.constrain(last, this.mouse);
+      if (p[0] !== last[0] || p[1] !== last[1]) pts.push(p);
+      this.hooks.overlay();
+      return;
+    }
+    // โหมดเลือก
+    if (term) { this.startWire(term); return; }
+    const wireEl = e.target.closest('[data-wire]');
+    const compEl = e.target.closest('[data-comp]');
+    if (compEl) {
+      const c = st.comp(compEl.dataset.comp);
+      st.selection = { kind: 'comp', id: c.id };
+      this.drag = { id: c.id, ox: this.mouse[0] - c.x, oy: this.mouse[1] - c.y, recorded: false, moved: false };
+      this.hooks.changed({ solve: false });
+    } else if (wireEl) {
+      st.selection = { kind: 'wire', id: wireEl.dataset.wire };
+      this.hooks.changed({ solve: false });
+    } else {
+      st.selection = null;
+      this.hooks.changed({ solve: false });
+    }
+  }
+
+  onMove(e) {
+    const st = this.store;
+    this.mouse = this.toWorld(e);
+    this.hooks.cursor(this.snapPt(this.mouse));
+    if (this.pan) {
+      st.view.x = this.pan.vx + (e.clientX - this.pan.sx);
+      st.view.y = this.pan.vy + (e.clientY - this.pan.sy);
+      this.hooks.view(); return;
+    }
+    if (this.drag) {
+      const c = st.comp(this.drag.id); if (!c) return;
+      const nx = this.mouse[0] - this.drag.ox, ny = this.mouse[1] - this.drag.oy;
+      if (snap(nx) !== c.x || snap(ny) !== c.y) {
+        if (!this.drag.recorded) { st.record(); this.drag.recorded = true; }
+        if (c.parent) { delete c.parent; delete c.slot; }
+        st.moveComp(c, nx, ny);
+        this.drag.moved = true;
+        this.hooks.changed({ solve: false, save: false });
+      }
+      return;
+    }
+    const term = this.termFromEvent(e);
+    const prev = this.hoverTerm;
+    this.hoverTerm = term;
+    if (this.mode !== 'select' || term || prev) this.hooks.overlay();
+  }
+
+  onUp() {
+    if (this.pan) { this.pan = null; this.svg.classList.remove('panning'); this.hooks.view(true); return; }
+    if (this.drag) {
+      const c = this.store.comp(this.drag.id);
+      if (c && this.drag.moved && DEFS[c.type].din) this.reportSeat(this.store.seatDin(c));
+      const moved = this.drag.moved;
+      this.drag = null;
+      if (moved) this.hooks.changed();
+    }
+  }
+
+  onDbl(e) {
+    if (this.mode !== 'select') return;
+    const el = e.target.closest('[data-comp]');
+    if (el) this.hooks.toggle(this.store.comp(el.dataset.comp));
+  }
+
+  onWheel(e) {
+    e.preventDefault();
+    const v = this.store.view, r = this.svg.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const z = Math.min(3, Math.max(0.25, v.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+    v.x = mx - (mx - v.x) * (z / v.zoom);
+    v.y = my - (my - v.y) * (z / v.zoom);
+    v.zoom = z;
+    this.hooks.view(true);
+  }
+
+  onKey(e) {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+    const st = this.store;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) { e.preventDefault(); this.hooks.undo(); return; }
+    if (ctrl && (e.key === 'y' || e.key === 'Y' || ((e.key === 'z' || e.key === 'Z') && e.shiftKey))) { e.preventDefault(); this.hooks.redo(); return; }
+    if (e.code === 'Space') { e.preventDefault(); this.space = true; this.svg.classList.add('panning'); return; }
+    if (e.key === 'Escape') {
+      if (this.mode !== 'select') { this.cancel(); this.hooks.status('ยกเลิกแล้ว'); }
+      else { st.selection = null; this.hooks.changed({ solve: false }); }
+      return;
+    }
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      if (this.mode === 'wire') {
+        if (this.draft.pts.length) this.draft.pts.pop(); else this.cancel();
+        this.hooks.overlay();
+      }
+      return;
+    }
+    if (e.key === 'Delete') { this.hooks.deleteSelection(); return; }
+    if (e.key === 'r' || e.key === 'R') {
+      if (this.mode === 'place') { this.place.rot = (this.place.rot + 90) % 360; this.hooks.overlay(); return; }
+      if (st.selection?.kind === 'comp') this.hooks.rotate(st.comp(st.selection.id));
+    }
+  }
+
+  reportSeat(r) {
+    if (r?.full) this.hooks.status('ตู้นี้ไม่มีช่องว่างพอสำหรับอุปกรณ์นี้ — เพิ่มจำนวนช่องตู้ หรือย้ายอุปกรณ์อื่นออกก่อน', 'warn');
+    else if (r?.seated) this.hooks.status('ติดตั้งบนราง DIN ในตู้แล้ว');
+  }
+}
+
+export { GRID };

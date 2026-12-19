@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ThaiHome ElectriSim — จำลองตู้ Consumer Unit และวงจรไฟบ้าน 1 เฟส</title>
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">⚡</span><div><b>ThaiHome ElectriSim</b><small>จำลองตู้ Consumer Unit · บ้าน 1 เฟส 220V</small></div></div>
+    <div class="tools">
+      <select id="mode" title="โหมดฝึกหัด"></select>
+      <span class="sep"></span>
+      <button id="btn-new" class="tb" title="เริ่มกระดานใหม่">ใหม่</button>
+      <button id="btn-import" class="tb" title="นำเข้าไฟล์ .json">นำเข้า</button>
+      <button id="btn-export" class="tb" title="ดาวน์โหลดไฟล์ .json">ส่งออก</button>
+      <input id="file-import" type="file" accept=".json,application/json" hidden>
+      <span class="sep"></span>
+      <button id="btn-undo" class="tb" title="ย้อนกลับ (Ctrl+Z)">↶</button>
+      <button id="btn-redo" class="tb" title="ทำซ้ำ (Ctrl+Y)">↷</button>
+      <button id="btn-fit" class="tb" title="ซูมให้พอดีจอ">พอดีจอ</button>
+      <button id="btn-zoom100" class="tb" title="ซูม 100%">100%</button>
+      <span id="zoom" class="zoom">100%</span>
+    </div>
+    <div class="tabs">
+      <button class="tab active" data-tab="board">กระดาน CAD</button>
+      <button class="tab" data-tab="ls">Load Schedule</button>
+    </div>
+    <span id="power-state" class="pill off">ไม่มีไฟ</span>
+  </header>
+
+  <div id="file-warning" class="file-warning" hidden>
+    เปิดไฟล์ตรงจากเครื่อง (file:///) ไม่ได้ เพราะโปรแกรมใช้ ES Modules
+    — ให้เปิดผ่าน Local Server เช่น Live Server ใน VS Code หรือพิมพ์ <code>npx serve .</code> แล้วเข้า http://localhost:3000
+    หรือเปิดผ่าน GitHub Pages
+  </div>
+
+  <main class="layout">
+    <aside class="left">
+      <div class="panel-title">แถบอุปกรณ์</div>
+      <div id="palette"></div>
+    </aside>
+
+    <section class="center">
+      <div id="board-wrap">
+        <svg id="board" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <pattern id="grid-s" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" class="g-s"/></pattern>
+            <pattern id="grid-l" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#grid-s)"/><path d="M100 0H0V100" class="g-l"/></pattern>
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+          </defs>
+          <g id="viewport">
+            <rect x="-10000" y="-10000" width="20000" height="20000" fill="url(#grid-l)" class="grid-bg"/>
+            <g id="layer-comps"></g>
+            <g id="layer-wires"></g>
+            <g id="layer-terms"></g>
+            <g id="layer-overlay"></g>
+          </g>
+        </svg>
+        <div class="statusbar"><span id="status"></span><span id="coords" class="coords"></span></div>
+      </div>
+      <div id="ls-view" hidden></div>
+      <div id="toast"></div>
+    </section>
+
+    <aside class="right">
+      <div class="panel-title">Properties</div>
+      <div id="props"></div>
+      <div class="panel-title">บันทึกเหตุการณ์</div>
+      <ul id="log"></ul>
+    </aside>
+  </main>
+
+  <script>
+    if (location.protocol === 'file:') document.getElementById('file-warning').hidden = false;
+  </script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

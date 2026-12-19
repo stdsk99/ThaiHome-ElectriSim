@@ -1,0 +1,11 @@
+{
+  "name": "thaihome-electrisim",
+  "version": "0.1.0",
+  "description": "ThaiHome ElectriSim — จำลองการออกแบบตู้ Consumer Unit และฝึกต่อวงจรไฟฟ้าบ้าน 1 เฟส 220V",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "npx serve ."
+  }
+}
