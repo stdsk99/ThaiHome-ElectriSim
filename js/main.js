@@ -266,6 +266,7 @@ modeSel.addEventListener('change', () => {
 });
 function startMode(id) {
   setupMode(store, id);
+  modeSel.value = modeById(id).id;
   editor.cancel(); ui.mission = null; ui.heat = {};
   fitView(); refresh();
   addLog(`เริ่ม ${modeById(id).name}`);

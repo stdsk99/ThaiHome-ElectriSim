@@ -87,8 +87,8 @@ function drawShape(c, info, ui) {
         <rect x="${CU.mainX0 - 8}" y="${CU.yCenter - 8}" width="${CU.subX0 + subW + 8 - CU.mainX0 + 8}" height="16" class="rail"/>
         ${ticks}
         <rect x="${CU.mainX0 - 4}" y="${CU.stripY}" width="${CU.subX0 + subW - CU.mainX0 + 4}" height="22" rx="3" class="label-strip"/>
-        <text x="14" y="${H - 12}" class="small b" text-anchor="start">ตู้ Consumer Unit · ลูกย่อย ${n} ช่อง</text>
-        <text x="${W - 14}" y="${H - 12}" class="small ${used > n ? 'warn-txt' : 'muted'}" text-anchor="end">ใช้ ${used}/${n} ช่อง</text>`;
+        <text x="40" y="${H - 16}" class="small b" text-anchor="start">ตู้ Consumer Unit · ลูกย่อย ${n} ช่อง</text>
+        <text x="${W - 40}" y="${H - 16}" class="small ${used > n ? 'warn-txt' : 'muted'}" text-anchor="end">ใช้ ${used}/${n} ช่อง</text>`;
     }
     case 'junction': {
       const w = Number(p.ways) * 20 + 20;
@@ -126,10 +126,19 @@ function drawShape(c, info, ui) {
         <circle cx="0" cy="14" r="4" class="hole"/>
         ${Number(p.plugW) > 0 ? `<text x="0" y="-16" class="tiny ${info?.on ? 'on-txt' : ''}">${esc(p.plugW)}W</text>` : ''}
         ${faultBadge(s)}`;
-    case 'lamp':
-      return `<circle cx="0" cy="0" r="26" class="lamp ${info?.on ? 'lit' : ''}"/>
-        <line x1="-18" y1="-18" x2="18" y2="18" class="lamp-x"/><line x1="18" y1="-18" x2="-18" y2="18" class="lamp-x"/>
-        <text x="0" y="44" class="tiny">${esc(p.watt)}W</text>`;
+    case 'lamp': {
+      // หลอดไฟแบบเหมือนจริง: ขั้วเกลียด (ด้านบน ต่อสาย) + กระเปาะแก้ว + ไส้หลอด · สว่างเมื่อได้รับไฟ
+      const lit = info?.on;
+      return `<g class="bulb ${lit ? 'lit' : ''}">
+        ${lit ? '<circle cx="0" cy="14" r="34" class="bulb-halo"/>' : ''}
+        <path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"/>
+        <path d="M-5 -10 L-4 8 M5 -10 L4 8" class="bulb-wire"/>
+        <path d="M-4 8 Q-2 3 0 8 Q2 13 4 8" class="bulb-filament"/>
+        <rect x="-11" y="-34" width="22" height="22" rx="3" class="bulb-base"/>
+        <path d="M-11 -29 L11 -27 M-11 -23 L11 -21 M-11 -17 L11 -15" class="bulb-thread"/>
+        <rect x="-14" y="-38" width="28" height="6" rx="2" class="bulb-cap"/>
+        <text x="26" y="30" class="tiny" text-anchor="start">${esc(p.watt)}W</text></g>`;
+    }
     case 'load': {
       const k = LOAD_KINDS[p.kind] || LOAD_KINDS.general;
       return `<rect x="-50" y="-30" width="100" height="60" rx="6" class="body load ${info?.on ? 'running' : ''}"/>
@@ -161,11 +170,14 @@ export function renderBoard(layers, store, sim, ui) {
     const info = sim?.comps[c.id];
     const b = def.box(c.props);
     const selected = sel?.kind === 'comp' && sel.id === c.id;
-    const labelY = c.type === 'consumer_unit' ? -10 : b.y - 8;
+    // ตำแหน่งป้ายชื่อ: ไม่ให้ทับขั้ว — ขั้วอยู่บนอย่างเดียว → ป้ายใต้รูป, ขั้วบนและล่าง → ป้ายด้านขวา, อื่น ๆ → เหนือรูป
+    const ty = def.terms(c.props).map((t) => t.y); // พิกัดภายในอุปกรณ์ (ป้ายหมุนตามอุปกรณ์ แต่ตัวอักษรตั้งตรง)
+    const top = ty.some((y) => y < b.y + 1), bot = ty.some((y) => y > b.y + b.h - 1);
+    const lp = c.type === 'consumer_unit' ? null : top && bot ? { x: b.x + b.w + 8, y: 4, a: 'start' } : top ? { x: b.x + b.w / 2, y: b.y + b.h + 16, a: 'middle' } : { x: b.x + b.w / 2, y: b.y - 8, a: 'middle' };
     html += `<g class="comp ${selected ? 'selected' : ''} ${fault.comps.has(c.id) ? 'faulted' : ''}" data-comp="${esc(c.id)}" transform="translate(${c.x} ${c.y}) rotate(${c.rot || 0})">
       <rect x="${b.x - 4}" y="${b.y - 4}" width="${b.w + 8}" height="${b.h + 8}" rx="6" class="sel-box"/>
       ${drawShape(c, info, ui)}
-      ${c.type !== 'consumer_unit' && !def.din ? `<text x="${b.x + b.w / 2}" y="${labelY}" class="small label">${esc(c.label)}</text>` : ''}
+      ${lp && !def.din ? `<text x="${lp.x}" y="${lp.y}" text-anchor="${lp.a}" class="small label" transform="rotate(${-(c.rot || 0)} ${lp.x} ${lp.y})">${esc(c.label)}</text>` : ''}
     </g>`;
   }
   // ป้ายวงจร: ชื่อเบรกเกอร์บนแถบป้ายในตู้ และชื่อวงจรใต้ตู้

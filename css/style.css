@@ -222,3 +222,14 @@ table.ls tfoot td { font-weight: 700; background: #fafbfc; }
 .kv-box { background: #f5f8fb; border: 1px solid #dde3ea; border-radius: 6px; padding: 8px 12px; margin: 10px 0; font-size: 13px; display: grid; gap: 4px; }
 .ok-txt { color: var(--ok); font-weight: 700; }
 table.ls td.num { text-align: right; } table.ls .muted { color: #7a8794; }
+
+/* หลอดไฟแบบเหมือนจริง */
+.bulb-glass { fill: rgba(235, 242, 248, .9); stroke: #8a99a8; stroke-width: 1.6; }
+.bulb-wire { stroke: #9aa5b1; stroke-width: 1; fill: none; }
+.bulb-filament { stroke: #8a6d3b; stroke-width: 1.4; fill: none; }
+.bulb-base { fill: #c9ced4; stroke: #7d8791; stroke-width: 1.2; }
+.bulb-thread { stroke: #8f99a3; stroke-width: 1.2; }
+.bulb-cap { fill: #5d6670; }
+.bulb.lit .bulb-glass { fill: #fff3a6; stroke: #e1a700; }
+.bulb.lit .bulb-filament { stroke: #ff8c00; stroke-width: 2; }
+.bulb-halo { fill: rgba(255, 214, 0, .35); filter: url(#glow); }

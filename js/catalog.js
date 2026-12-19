@@ -254,7 +254,7 @@ export const DEFS = {
     name: 'หลอดไฟ', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'H',
     props: { watt: { label: 'กำลังไฟ (W)', type: 'number', min: 1, max: 500, step: 1, default: 18 } },
     state: {},
-    box: () => box(60, 60),
+    box: () => ({ x: -30, y: -36, w: 60, h: 74 }),
     terms: () => [
       { id: 'L', x: -20, y: -40, kind: 'SW', label: 'L' },
       { id: 'N', x: 20, y: -40, kind: 'N', label: 'N' },
