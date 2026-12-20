@@ -140,7 +140,7 @@ function drawShape(c, info, ui) {
       const on = !!info?.on, k = info?.scale ?? 1;
       const cap = `${esc(p.W)}W` + (on ? ` · ${fmtA(info.I)} A${k < 1 ? ` · ${Math.round(k * 100)}%` : ''}` : '');
       return `<rect x="-80" y="-50" width="160" height="120" rx="8" class="load-hit"/>
-        ${fanArt(on, k)}
+        <g transform="translate(0 6) scale(1.35)">${fanArt(on, k)}</g>
         <text x="0" y="64" class="small load-cap ${on ? 'on-txt' : ''}">${cap}</text>
         ${faultBadge(s)}`;
     }
