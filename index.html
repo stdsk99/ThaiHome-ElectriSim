@@ -24,8 +24,6 @@
       <span class="sep"></span>
       <label class="clock-box" title="นาฬิกาจำลอง ใช้กับสวิตช์แสงแดดและสวิตช์ตั้งเวลา (บันทึกไปกับไฟล์)">เวลา <input id="clock" type="range" min="0" max="1430" step="10" value="720"><b id="clock-txt">12:00</b></label>
       <span class="sep"></span>
-      <span class="grid-box"><label title="ขนาดกริดของสายไฟและอุปกรณ์นอกตู้ (px) · ในตู้ใช้กริด 20 เดิมเสมอ">กริด <select id="grid-size"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="40">40</option></select></label><button id="btn-snap" class="tb" title="ดูดติดกริด เปิด/ปิด (G) · กด Alt ค้างขณะคลิกจุดหักมุมหรือลากอุปกรณ์ = ไม่ดูดติดชั่วคราว">ดูดติด</button><button id="btn-gridlines" class="tb" title="แสดง/ซ่อนเส้นกริด">เส้นกริด</button></span>
-      <span class="sep"></span>
       <button id="btn-undo" class="tb" title="ย้อนกลับ (Ctrl+Z)">↶</button>
       <button id="btn-redo" class="tb" title="ทำซ้ำ (Ctrl+Y)">↷</button>
       <button id="btn-fit" class="tb" title="ซูมและเลื่อนให้เห็นงานทั้งหมดพอดีจอ">พอดีจอ</button>
@@ -68,7 +66,7 @@
           </g>
         </svg>
         <div id="touchbar" class="touchbar" hidden></div>
-        <div class="statusbar"><span id="status"></span><span id="coords" class="coords"></span></div>
+        <div class="statusbar"><span id="status"></span><span class="sb-right"><span class="grid-box"><label title="ขนาดกริดของสายไฟและอุปกรณ์นอกตู้ (px) · ในตู้ใช้กริด 20 เดิมเสมอ">กริด <select id="grid-size"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="40">40</option></select></label><button id="btn-snap" class="sb-btn" title="ดูดติดกริด เปิด/ปิด (G) · กด Alt ค้างขณะคลิกจุดหักมุมหรือลากอุปกรณ์ = ไม่ดูดติดชั่วคราว">ดูดติด</button><button id="btn-gridlines" class="sb-btn" title="แสดง/ซ่อนเส้นกริด">เส้นกริด</button></span><span id="coords" class="coords"></span></span></div>
       </div>
       <div id="probe" class="probe" hidden></div>
       <div id="ls-view" hidden></div>
