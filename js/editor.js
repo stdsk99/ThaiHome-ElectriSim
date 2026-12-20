@@ -163,7 +163,7 @@ export class Editor {
   // เริ่มลากจริง (ขยับเกินระยะแล้ว): เตรียมแนวสายแบบแก้ได้
   startWireDrag(w) {
     const ed = this.wedit;
-    ed.moved = true;
+    ed.moved = true; this.lastWireDown = null; // กดแล้วลาก ไม่นับเป็นครั้งแรกของดับเบิลคลิก
     if (ed.kind === 'end') { this.svg.classList.add('dragging-end'); return; }
     const poly = this.wirePoly(w);
     const ex = expand(poly); if (!ex) { this.wedit = null; return; }
@@ -581,8 +581,18 @@ export class Editor {
       this.grabComp(st.comp(compEl.dataset.comp), !!e.target.closest('[data-toggle]'), undefined, knobEl ? Number(knobEl.dataset.knob) : 0);
     } else if (wireEl) {
       // กดบนสาย = เลือก และถ้าลากต่อ = เลื่อนช่วงสายนั้น
-      st.selection = { kind: 'wire', id: wireEl.dataset.wire };
-      this.beginWireEdit(st.wire(wireEl.dataset.wire), 'seg', e);
+      // กดสองครั้งติดกันที่จุดเดิมบนสายเส้นเดียวกัน = ดับเบิลคลิก (เพิ่มจุด) — ตรวจเองเพราะเส้นสายถูกวาดใหม่ทุกครั้งที่กด
+      // เบราว์เซอร์จึงไม่ส่งเหตุการณ์ dblclick ให้สาย
+      const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()), lw = this.lastWireDown;
+      const id = wireEl.dataset.wire;
+      if (lw && lw.id === id && now - lw.t < 450 && Math.hypot(e.clientX - lw.x, e.clientY - lw.y) <= 6) {
+        this.lastWireDown = null; this.wedit = null;
+        const w = st.wire(id); if (w) this.addPointAt(e, w);
+        return;
+      }
+      this.lastWireDown = { id, t: now, x: e.clientX, y: e.clientY };
+      st.selection = { kind: 'wire', id };
+      this.beginWireEdit(st.wire(id), 'seg', e);
       this.hooks.changed({ solve: false });
       this.hooks.status(this.wireHelp());
     } else {
@@ -663,11 +673,8 @@ export class Editor {
 
   onDbl(e) {
     if (this.mode !== 'select') return;
-    const wEl = e.target.closest('[data-wire]');
-    if (wEl) { const w = this.store.wire(wEl.dataset.wire); if (w) this.addPointAt(e, w); return; }
+    if (e.target.closest('[data-wire]')) return; // ดับเบิลคลิกบนสายตรวจเองตอนกด (downCore) แล้ว
     const el = e.target.closest('[data-comp]');
-    // เผื่อเบราว์เซอร์ส่งเหตุการณ์ไปที่กระดานแทนเส้นสาย (เส้นถูกวาดใหม่ระหว่างคลิก): ดูจากระยะถึงสายที่เลือก
-    if (!el && !e.target.closest('[data-term]')) { const w = this.nearSelWire(e, HANDLE_PX); if (w) { this.addPointAt(e, w); return; } }
     if (el) this.hooks.toggle(this.store.comp(el.dataset.comp));
   }
 
