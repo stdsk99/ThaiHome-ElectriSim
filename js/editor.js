@@ -72,11 +72,24 @@ export class Editor {
     }
     return best?.closest('[data-comp]')?.dataset.comp || null;
   }
+  // ครึ่งปุ่มหมุนของดิมเมอร์ที่ใกล้จุดแตะภายใน px บนจอ → { id, dir } (dir -1 = ลด, 1 = เพิ่ม)
+  nearestKnob(ev, px = TOUCH_TOGGLE_PX) {
+    let best = null, bd = px;
+    for (const el of this.svg.querySelectorAll('#layer-comps [data-knob]')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const dx = Math.max(r.left - ev.clientX, 0, ev.clientX - r.right), dy = Math.max(r.top - ev.clientY, 0, ev.clientY - r.bottom);
+      const d = Math.hypot(dx, dy);
+      if (d <= bd) { bd = d; best = el; }
+    }
+    const id = best?.closest('[data-comp]')?.dataset.comp;
+    return id ? { id, dir: Number(best.dataset.knob) } : null;
+  }
   // แตะด้วยนิ้ว: ขั้วที่แตะโดนตรง ๆ หรือขั้วที่ใกล้ที่สุด
   pickTerm(e) {
     const t = this.termFromEvent(e);
     if (t || e.pointerType !== 'touch') return t;
-    if (e.target.closest?.('[data-toggle]')) return null; // แตะโดนก้านตรง ๆ = สับ ไม่ใช่เดินสาย
+    if (e.target.closest?.('[data-toggle],[data-knob]')) return null; // แตะโดนก้าน/ปุ่มหมุนตรง ๆ = สับ/ปรับ ไม่ใช่เดินสาย
     return this.nearestTerm(e);
   }
   setTouchUI(on) {
@@ -199,8 +212,11 @@ export class Editor {
       else if (this.hoverTerm) { this.hoverTerm = null; this.hooks.overlay(); }
       return;
     }
-    const tog = e.target.closest('[data-toggle]') ? null : this.nearestToggle(e);
+    const direct = e.target.closest('[data-toggle],[data-knob]');
+    const tog = direct ? null : this.nearestToggle(e);
     if (tog) { this.grabComp(this.store.comp(tog), true, e); return; }
+    const kn = direct ? null : this.nearestKnob(e);
+    if (kn) { this.grabComp(this.store.comp(kn.id), false, e, kn.dir); return; }
     this.downCore(e);
     if (this.drag) { this.drag.touch = true; this.drag.sx = e.clientX; this.drag.sy = e.clientY; }
   }
@@ -266,10 +282,11 @@ export class Editor {
     if (this.drag) { const moved = this.drag.moved; this.drag = null; if (moved) this.hooks.changed(); }
   }
   // เลือกอุปกรณ์และเตรียมลากย้าย (toggle = กดที่ก้าน/ปุ่ม: ปล่อยโดยไม่ลาก = สับ)
-  grabComp(c, toggle, e) {
+  // knob = กดที่ครึ่งปุ่มหมุนดิมเมอร์ (-1 ลด / 1 เพิ่ม): ปล่อยโดยไม่ลาก = ปรับระดับ
+  grabComp(c, toggle, e, knob = 0) {
     const st = this.store;
     st.selection = { kind: 'comp', id: c.id };
-    this.drag = { id: c.id, ox: this.mouse[0] - c.x, oy: this.mouse[1] - c.y, recorded: false, moved: false, toggle };
+    this.drag = { id: c.id, ox: this.mouse[0] - c.x, oy: this.mouse[1] - c.y, recorded: false, moved: false, toggle, knob };
     if (e?.pointerType === 'touch') { this.drag.touch = true; this.drag.sx = e.clientX; this.drag.sy = e.clientY; }
     this.hooks.changed({ solve: false });
   }
@@ -321,7 +338,8 @@ export class Editor {
     const compEl = e.target.closest('[data-comp]');
     if (compEl) {
       // กดที่ก้านโยก/ปุ่มกด (data-toggle): ถ้าปล่อยโดยไม่ลากย้าย = สับอุปกรณ์
-      this.grabComp(st.comp(compEl.dataset.comp), !!e.target.closest('[data-toggle]'));
+      const knobEl = e.target.closest('[data-knob]');
+      this.grabComp(st.comp(compEl.dataset.comp), !!e.target.closest('[data-toggle]'), undefined, knobEl ? Number(knobEl.dataset.knob) : 0);
     } else if (wireEl) {
       st.selection = { kind: 'wire', id: wireEl.dataset.wire };
       this.hooks.changed({ solve: false });
@@ -385,9 +403,10 @@ export class Editor {
     if (this.drag) {
       const c = this.store.comp(this.drag.id);
       if (c && this.drag.moved && DEFS[c.type].din) this.reportSeat(this.store.seatDin(c));
-      const moved = this.drag.moved, toggle = this.drag.toggle;
+      const moved = this.drag.moved, toggle = this.drag.toggle, knob = this.drag.knob;
       this.drag = null;
       if (moved) this.hooks.changed();
+      else if (knob && c) this.hooks.adjust?.(c, knob);
       else if (toggle && c) this.hooks.toggle(c);
     }
   }

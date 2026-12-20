@@ -267,6 +267,22 @@ const actions = {
       actions.setState(c, { blown: false });
     }
   },
+  // ปุ่มหมุนดิมเมอร์/ตัวปรับรอบบนกระดาน: dir 1 = เพิ่ม, -1 = ลด (หลอด ทีละ 10% · พัดลม ทีละ 1 ระดับ) ค่าอยู่ใน props เดิม
+  adjust(c, dir) {
+    if (!c || !DEFS[c.type]?.dimmer) return;
+    const fan = c.props.kind === 'fan';
+    const k = fan ? 'speed' : 'pct', step = fan ? 1 : 10, max = fan ? 5 : 100;
+    const raw = Number(c.props[k] ?? DEFS[c.type].props[k].default) || 0;
+    const cur = Math.max(0, Math.min(max, Math.round(raw / step) * step));
+    const v = Math.max(0, Math.min(max, cur + (dir > 0 ? step : -step)));
+    const txt = (x) => (fan ? (x ? 'ระดับ ' + x : 'ปิด') : (x ? x + '%' : 'ปิด'));
+    if (v === raw) { status(`${c.label} ${dir > 0 ? 'สูงสุด' : 'ต่ำสุด'}แล้ว (${txt(v)})`); return; }
+    store.record();
+    c.props[k] = v;
+    addLog(`${c.label} ${fan ? 'ปรับรอบ' : 'ปรับความสว่าง'} ${txt(v)}`);
+    refresh();
+    status(`${c.label} ${txt(v)} · คลิกครึ่งขวาของปุ่มหมุน = เพิ่ม ครึ่งซ้าย = ลด`);
+  },
   rotate(c) {
     if (!c) return;
     const def = DEFS[c.type];
@@ -302,7 +318,7 @@ const editor = new Editor(svg, store, {
   changed: (o) => refresh(o),
   overlay: () => { updateProbe(); renderOverlay(overlayLayer, store, editor); renderTouchbar(); },
   touchbar: () => renderTouchbar(),
-  status, toggle: (c) => actions.toggle(c), rotate: (c) => actions.rotate(c),
+  status, toggle: (c) => actions.toggle(c), adjust: (c, d) => actions.adjust(c, d), rotate: (c) => actions.rotate(c),
   deleteSelection: () => actions.deleteSelection(),
   undo: () => { if (store.undo()) { editor.cancel(); refresh(); status('ย้อนกลับ (Ctrl+Z)'); } },
   redo: () => { if (store.redo()) { editor.cancel(); refresh(); status('ทำซ้ำ (Ctrl+Y)'); } },

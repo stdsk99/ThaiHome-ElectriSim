@@ -336,6 +336,12 @@ table.ls td.num { text-align: right; } table.ls .muted { color: #7a8794; }
 .dim-fan { fill: #c3cad2; } .wdim.on .dim-fan { fill: #60a5fa; }
 .wdim.on .dim-knob { stroke: #1f9d55; }
 #board .dim-txt { font-size: 8px; }
+/* ปุ่มหมุนบนกระดาน: ครึ่งซ้าย = ลด ครึ่งขวา = เพิ่ม */
+#board .knob-half { fill: transparent; cursor: pointer; }
+#board .knob-half:hover { fill: rgba(11, 99, 206, 0.16); }
+#board.panning .knob-half { cursor: inherit; }
+#board text.knob-sign { font-size: 10px; font-weight: 700; fill: #0b63ce; opacity: 0; dominant-baseline: middle; }
+#board .knob-hit:hover text.knob-sign, body.touch-ui #board text.knob-sign { opacity: 0.85; }
 .ts-box { fill: #f7f8fa; }
 .ps-dome { fill: #e5e7eb; stroke: #9aa5b1; } .ps-eye { fill: #6b7280; }
 .wtimed.on .ps-eye { fill: #f59e0b; }

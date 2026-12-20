@@ -130,7 +130,7 @@ function drawShape(c, info, ui) {
     case 'switch4':
       return switchArt(4, { pos: s.pos }, true);
     case 'dimmer':
-      return dimmerArt(p, true);
+      return dimmerArt(p, true, c.rot || 0);
     case 'photo_sw':
     case 'timer_sw':
       return timedArt(c.type, p, info, true);
@@ -261,8 +261,15 @@ export function switchArt(kind, st, labels) {
   </g>`;
 }
 // ดิมเมอร์ / ตัวปรับรอบพัดลม: หน้ากาก 40×60 + ลูกบิด (ขีดชี้ตามระดับ)
-export function dimmerArt(p, labels) {
+export function dimmerArt(p, labels, rot = 0) {
   const f = dimFactor({ props: p }), fan = p.kind === 'fan';
+  const unit = fan ? '1 ระดับ' : '10%';
+  // บนกระดาน: ปุ่มหมุนแบ่งครึ่ง ซ้าย = ลด ขวา = เพิ่ม (หมุนกลับตามมุมอุปกรณ์ ให้ซ้าย/ขวาตรงกับจอเสมอ)
+  const knob = labels ? `<g class="knob-hit" transform="rotate(${-rot} 0 -4)">
+      <path data-knob="-1" d="M0 -16 A12 12 0 0 0 0 8 Z" class="knob-half"><title>คลิกเพื่อลด ${unit}</title></path>
+      <path data-knob="1" d="M0 -16 A12 12 0 0 1 0 8 Z" class="knob-half"><title>คลิกเพื่อเพิ่ม ${unit}</title></path>
+      <text x="-6.5" y="-0.5" class="knob-sign">−</text><text x="6.5" y="-0.5" class="knob-sign">+</text>
+    </g>` : '';
   const ang = -135 + 270 * f;
   const txt = fan ? (Number(p.speed) ? 'ระดับ ' + p.speed : 'ปิด') : (Number(p.pct) ? p.pct + '%' : 'ปิด');
   return `<g class="wdim ${f > 0 ? 'on' : ''}">
@@ -273,6 +280,7 @@ export function dimmerArt(p, labels) {
     <line x1="0" y1="-4" x2="0" y2="-13" class="dim-mark" transform="rotate(${ang.toFixed(0)} 0 -4)"/>
     ${fan ? '<path d="M-3 -4 l-6 -3 a3 3 0 0 1 4 -4 Z M3 -4 l6 3 a3 3 0 0 1 -4 4 Z" class="dim-fan"/>' : '<circle cx="0" cy="-4" r="3" class="dim-sun"/>'}
     ${labels ? `<text x="0" y="17" class="tiny b dim-txt">${esc(txt)}</text>` : ''}
+    ${knob}
   </g>`;
 }
 // สวิตช์แสงแดด (ตาแมว) / สวิตช์ตั้งเวลา (หน้าปัดนาฬิกา): กล่อง 60×60 · ON/OFF ตามหน้าสัมผัส
