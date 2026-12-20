@@ -1,5 +1,5 @@
 // render.js — วาดกระดาน CAD ด้วย SVG (อุปกรณ์ สายไฟ ขั้วต่อ และสิ่งที่กำลังวาด)
-import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount, cuLayout, isPlugOn, busRating } from './catalog.js';
+import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount, cuLayout, isPlugOn, busRating, dimFactor, JB_ROW_X0, jbTermX } from './catalog.js';
 import { key } from './solver.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -127,22 +127,39 @@ function drawShape(c, info, ui) {
       return switchArt(1, { on: s.on }, true);
     case 'switch2':
       return switchArt(2, { pos: s.pos }, true);
+    case 'switch4':
+      return switchArt(4, { pos: s.pos }, true);
+    case 'dimmer':
+      return dimmerArt(p, true);
+    case 'photo_sw':
+    case 'timer_sw':
+      return timedArt(c.type, p, info, true);
+    case 'jbox':
+      return jboxArt(p, info?.joint, true);
+    case 'fan': {
+      const on = !!info?.on, k = info?.scale ?? 1;
+      const cap = `${esc(p.W)}W` + (on ? ` · ${fmtA(info.I)} A${k < 1 ? ` · ${Math.round(k * 100)}%` : ''}` : '');
+      return `<rect x="-80" y="-50" width="160" height="120" rx="8" class="load-hit"/>
+        ${fanArt(on, k)}
+        <text x="0" y="64" class="small load-cap ${on ? 'on-txt' : ''}">${cap}</text>
+        ${faultBadge(s)}`;
+    }
     case 'socket':
       return `<g transform="scale(1.5)">${socketArt(!!info?.live)}
         ${Number(p.plugW) > 0 ? `<text x="0" y="-16" class="tiny ${info?.on ? 'on-txt' : ''}">${esc(p.plugW)}W</text>` : ''}</g>
         ${faultBadge(s)}`;
     case 'lamp': {
       // หลอดไฟแบบเหมือนจริง: ขั้วเกลียด (ด้านบน ต่อสาย) + กระเปาะแก้ว + ไส้หลอด · สว่างเมื่อได้รับไฟ
-      const lit = info?.on;
-      return `<g class="bulb ${lit ? 'lit' : ''}" transform="translate(0 -1) scale(1.5)">
-        ${lit ? '<circle cx="0" cy="14" r="34" class="bulb-halo"/>' : ''}
+      const lit = info?.on, k = info?.scale ?? 1;
+      return `<g class="bulb ${lit ? 'lit' : ''}" transform="translate(0 -1) scale(1.5)" ${lit && k < 1 ? `style="opacity:${(0.45 + 0.55 * k).toFixed(2)}"` : ''}>
+        ${lit ? `<circle cx="0" cy="14" r="${(14 + 20 * k).toFixed(0)}" class="bulb-halo"/>` : ''}
         <path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"/>
         <path d="M-5 -10 L-4 8 M5 -10 L4 8" class="bulb-wire"/>
         <path d="M-4 8 Q-2 3 0 8 Q2 13 4 8" class="bulb-filament"/>
         <rect x="-11" y="-34" width="22" height="22" rx="3" class="bulb-base"/>
         <path d="M-11 -29 L11 -27 M-11 -23 L11 -21 M-11 -17 L11 -15" class="bulb-thread"/>
         <rect x="-14" y="-38" width="28" height="6" rx="2" class="bulb-cap"/>
-        <text x="26" y="30" class="tiny" text-anchor="start">${esc(p.watt)}W</text></g>`;
+        <text x="26" y="30" class="tiny" text-anchor="start">${esc(p.watt)}W${lit && k < 1 ? ` · ${Math.round(k * 100)}%` : ''}</text></g>`;
     }
     case 'load': {
       const on = !!info?.on;
@@ -215,6 +232,21 @@ export function switchArt(kind, st, labels) {
       ${labels ? `<text x="0" y="${on ? 13 : -6}" class="tiny b sw-txt">${on ? 'ON' : 'OFF'}</text>` : ''}</g>
     </g>`;
   }
+  if (kind === 4) {
+    const cross = st.pos === 'cross';
+    return `<g class="wsw2 wsw4">
+    <rect x="-30" y="-30" width="60" height="60" rx="5" class="body sw-plate"/>
+    <rect x="-25" y="-25" width="50" height="50" rx="3" class="sw-frame"/>
+    <circle cx="-27.5" cy="0" r="1.6" class="sw-screw"/><circle cx="27.5" cy="0" r="1.6" class="sw-screw"/>
+    <g data-toggle="1" class="toggle-hit">${labels ? `<title>คลิกเพื่อสลับเป็นท่า${cross ? 'ตรง' : 'ไขว้'}</title>` : ''}
+    <rect x="-20" y="-22" width="40" height="44" rx="3" class="sw-rocker"/>
+    <rect x="-20" y="${cross ? 0 : -22}" width="40" height="22" rx="3" class="sw-press"/>
+    <circle cx="-12" cy="-15" r="2.6" class="dot"/><circle cx="12" cy="-15" r="2.6" class="dot"/><circle cx="-12" cy="15" r="2.6" class="dot"/><circle cx="12" cy="15" r="2.6" class="dot"/>
+    ${cross ? '<line x1="-12" y1="-15" x2="12" y2="15" class="sw-blade"/><line x1="12" y1="-15" x2="-12" y2="15" class="sw-blade"/>'
+      : '<line x1="-12" y1="-15" x2="-12" y2="15" class="sw-blade"/><line x1="12" y1="-15" x2="12" y2="15" class="sw-blade"/>'}
+    ${labels ? `<text x="0" y="4" class="tiny b sw4-txt">${cross ? 'ไขว้' : 'ตรง'}</text>` : ''}</g>
+  </g>`;
+  }
   const p2 = st.pos === 2, tx = p2 ? 20 : -20;
   return `<g class="wsw2">
     <rect x="-30" y="-30" width="60" height="60" rx="5" class="body sw-plate"/>
@@ -226,6 +258,64 @@ export function switchArt(kind, st, labels) {
     <circle cx="0" cy="-15" r="2.6" class="dot"/><circle cx="-12" cy="15" r="2.6" class="dot"/><circle cx="12" cy="15" r="2.6" class="dot"/>
     <line x1="0" y1="-15" x2="${tx * 0.6}" y2="15" class="sw-blade"/>
     ${labels ? '<text x="-12" y="4" class="tiny b">1</text><text x="12" y="4" class="tiny b">2</text>' : '<path d="M-17 -18 l3 -3 l3 3 M11 18 l3 3 l3 -3" class="sw-arrow"/>'}</g>
+  </g>`;
+}
+// ดิมเมอร์ / ตัวปรับรอบพัดลม: หน้ากาก 40×60 + ลูกบิด (ขีดชี้ตามระดับ)
+export function dimmerArt(p, labels) {
+  const f = dimFactor({ props: p }), fan = p.kind === 'fan';
+  const ang = -135 + 270 * f;
+  const txt = fan ? (Number(p.speed) ? 'ระดับ ' + p.speed : 'ปิด') : (Number(p.pct) ? p.pct + '%' : 'ปิด');
+  return `<g class="wdim ${f > 0 ? 'on' : ''}">
+    <rect x="-20" y="-30" width="40" height="60" rx="5" class="body sw-plate"/>
+    <rect x="-15" y="-25" width="30" height="50" rx="3" class="sw-frame"/>
+    <circle cx="0" cy="-27.5" r="1.6" class="sw-screw"/><circle cx="0" cy="27.5" r="1.6" class="sw-screw"/>
+    <circle cx="0" cy="-4" r="11" class="dim-knob"/>
+    <line x1="0" y1="-4" x2="0" y2="-13" class="dim-mark" transform="rotate(${ang.toFixed(0)} 0 -4)"/>
+    ${fan ? '<path d="M-3 -4 l-6 -3 a3 3 0 0 1 4 -4 Z M3 -4 l6 3 a3 3 0 0 1 -4 4 Z" class="dim-fan"/>' : '<circle cx="0" cy="-4" r="3" class="dim-sun"/>'}
+    ${labels ? `<text x="0" y="17" class="tiny b dim-txt">${esc(txt)}</text>` : ''}
+  </g>`;
+}
+// สวิตช์แสงแดด (ตาแมว) / สวิตช์ตั้งเวลา (หน้าปัดนาฬิกา): กล่อง 60×60 · ON/OFF ตามหน้าสัมผัส
+export function timedArt(type, p, info, labels) {
+  const on = !!info?.closed, photo = type === 'photo_sw';
+  const face = photo
+    ? `<circle cx="0" cy="-6" r="13" class="ps-dome"/><circle cx="0" cy="-6" r="6" class="ps-eye"/>`
+    : `<circle cx="0" cy="-6" r="14" class="ts-dial"/><line x1="0" y1="-6" x2="0" y2="-16" class="ts-hand"/><line x1="0" y1="-6" x2="7" y2="-6" class="ts-hand"/>`;
+  return `<g class="wtimed ${on ? 'on' : ''} ${info && !info.enabled ? 'nopower' : ''}">
+    <rect x="-30" y="-30" width="60" height="60" rx="6" class="body ts-box"/>
+    ${face}
+    ${labels ? `<text x="0" y="16" class="tiny b ts-state">${on ? 'ON' : 'OFF'}</text>
+    <text x="0" y="26" class="tiny ts-time">${esc(p.on)}–${esc(p.off)}</text>` : ''}
+  </g>`;
+}
+// กล่องพักสาย: แถว L (น้ำตาล) N (ฟ้า) G (เขียว) แถวละ 4 ขั้ว · จุดต่อหลวมขึ้นกรอบส้ม · ร้อน = กล่องเปลี่ยนสี มีควัน
+export function jboxArt(p, j, labels) {
+  const heat = j?.heat || '';
+  const loose = p.loose && p.loose !== 'none' ? p.loose : null;
+  // แถบเทอร์มินัล 3 แถว (L น้ำตาล, N ฟ้า, G เขียว) เรียงซ้าย→ขวา แถวละ 4 ขั้ว + สกรูใต้ขั้ว
+  const row = (r) => { const x0 = JB_ROW_X0[r]; return `<rect x="${x0 - 14}" y="-11" width="88" height="22" rx="4" class="jb-row jb-${r}"/>
+    ${[0, 1, 2, 3].map((i) => `<rect x="${x0 + i * 20 - 6}" y="9" width="12" height="7" rx="1.5" class="jb-screw"/>`).join('')}
+    <text x="${x0 + 30}" y="-16" class="tiny b">แถว ${r}</text>`; };
+  const marks = loose && labels ? `<circle cx="${jbTermX(loose)}" cy="0" r="10" class="jb-loose ${heat}"/>` : '';
+  return `<g class="jbox ${heat}">
+    ${heat === 'hot' ? '<rect x="-146" y="-36" width="312" height="82" rx="12" class="jb-halo"/>' : ''}
+    <rect x="-140" y="-30" width="300" height="70" rx="8" class="body jb-body"/>
+    ${row('L')}${row('N')}${row('G')}
+    ${marks}
+    ${labels ? `<text x="10" y="32" class="tiny muted">กล่องพักสาย${j && j.P >= 0.5 ? ` · จุดต่อ ${j.P.toFixed(j.P >= 10 ? 0 : 1)} W` : ''}</text>` : ''}
+    ${heat === 'hot' ? `<path d="M${jbTermX(loose) - 12} -34 q-6 -8 0 -16 q6 -8 0 -16 M${jbTermX(loose) + 8} -34 q-6 -8 0 -16 q6 -8 0 -16" class="jb-smoke"/>` : ''}
+  </g>`;
+}
+// พัดลมเพดาน: ก้านแขวน + มอเตอร์ + ใบพัด 3 ใบ หมุนเร็ว/ช้าตามระดับ
+export function fanArt(on, k = 1) {
+  const dur = on && k > 0 ? (0.25 / Math.max(0.2, k)).toFixed(2) : 0;
+  const blade = (a) => `<path d="M0 0 C 10 -6, 44 -10, 58 -4 C 60 2, 46 6, 10 6 Z" class="fan-blade" transform="rotate(${a})"/>`;
+  return `<g class="cfan ${on ? 'run' : ''}">
+    <rect x="-3" y="-44" width="6" height="22" class="fan-rod"/>
+    <rect x="-12" y="-48" width="24" height="6" rx="2" class="fan-cap"/>
+    <g transform="translate(0 6) scale(1 0.42)"><g class="fan-rotor" ${dur ? `style="animation-duration:${dur}s"` : ''}><circle r="60" class="fan-span"/>${blade(0)}${blade(120)}${blade(240)}</g></g>
+    <ellipse cx="0" cy="0" rx="16" ry="12" class="fan-motor"/>
+    <rect x="-9" y="10" width="18" height="8" rx="3" class="fan-light"/>
   </g>`;
 }
 // เต้ารับมีกราวด์ 3 ขาแบบเหมือนจริง (กรอบ 60×60 ก่อนขยาย): ขาแบน 2 รู + รูกราวด์กลม · รูเรืองแสงเมื่อมีไฟ
@@ -244,6 +334,11 @@ export function paletteIcon(item) {
   if (item.type === 'switch1') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${switchArt(1, { on: true }, false)}</svg>`;
   if (item.type === 'switch2') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${switchArt(2, { pos: 1 }, false)}</svg>`;
   if (item.type === 'socket') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${socketArt(false)}</svg>`;
+  if (item.type === 'switch4') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${switchArt(4, { pos: 'cross' }, false)}</svg>`;
+  if (item.type === 'dimmer') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${dimmerArt({ kind: item.preset?.kind || 'lamp', pct: 60, speed: 3 }, false)}</svg>`;
+  if (item.type === 'photo_sw' || item.type === 'timer_sw') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${timedArt(item.type, {}, { closed: true, enabled: true }, false)}</svg>`;
+  if (item.type === 'jbox') return `<svg class="pal-ico" viewBox="-146 -40 312 86">${jboxArt({ loose: 'none' }, null, false)}</svg>`;
+  if (item.type === 'fan') return `<svg class="pal-ico" viewBox="-62 -50 124 76"><g class="art">${fanArt(false)}</g></svg>`;
   if (item.type === 'load') return `<svg class="pal-ico" viewBox="-52 -34 106 66"><g class="art">${loadArt(item.preset?.kind || 'general', true)}</g></svg>`;
   if (item.type === 'lamp') return `<svg class="pal-ico" viewBox="-30 -40 60 76"><g class="bulb lit"><path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"/><path d="M-4 8 Q-2 3 0 8 Q2 13 4 8" class="bulb-filament"/><rect x="-11" y="-34" width="22" height="22" rx="3" class="bulb-base"/></g></svg>`;
   return null;
@@ -356,6 +451,8 @@ export function renderOverlay(layer, store, ed) {
     if (pr.kind === 'clamp' && pr.at) html += `<circle cx="${pr.at[0]}" cy="${pr.at[1]}" r="13" class="clamp-ring"/><text x="${pr.at[0]}" y="${pr.at[1] - 18}" class="small probe-lbl">${esc(pr.text || '')}</text>`;
     const dot = (t, cls, lbl) => { const p = t && termWorld(store.comp(t.c), t.t); return p ? `<circle cx="${p.x}" cy="${p.y}" r="9" class="probe-dot ${cls}"/><text x="${p.x}" y="${p.y - 13}" class="tiny probe-lbl">${lbl}</text>` : ''; };
     if (pr.kind === 'volt') html += dot(pr.a, 'red', 'แดง') + dot(pr.b, 'black', 'ดำ');
+    if (pr.kind === 'insul') html += dot(pr.a, 'megger', 'LINE') + dot(pr.b, 'megger', 'EARTH');
+    if (pr.kind === 'earth' && pr.rod) { const r = store.comp(pr.rod); if (r) html += `<circle cx="${r.x}" cy="${r.y}" r="34" class="probe-dot earth"/><text x="${r.x}" y="${r.y - 40}" class="tiny probe-lbl">${esc(pr.text || '')}</text>`; }
   }
   if (ed.hoverTerm) {
     const p = termWorld(store.comp(ed.hoverTerm.c), ed.hoverTerm.t);

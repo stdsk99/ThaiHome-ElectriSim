@@ -14,6 +14,7 @@
 import {
   DEFS, V_NOMINAL, WIRE_IZ, RHO_CU, R_LINK, R_SUPPLY_EARTH, Z_SUPPLY, LEAK_A,
   DEFAULT_WIRE, magMultiple, meterMaxA, CU, BUS_MAINS, isPlugOn, busRating, cuZone, cuFeedZone, hasRcdSlot,
+  docClock, dimFactor, timedClosed, JOINT_WARM_W, JOINT_HOT_W,
 } from './catalog.js';
 
 export const key = (cid, tid) => cid + ':' + tid;
@@ -53,7 +54,8 @@ export function busLinks(circuit) {
 }
 
 // ---------- โครงข่ายการเชื่อมต่อ (ไม่สนความต้านทาน) ----------
-function buildGraph(circuit, states, skipWires) {
+// ctx = { clock, enabled:Set(สวิตช์ตั้งเวลา/แสงแดดที่มีไฟเลี้ยง), allOn, open:Set(อุปกรณ์ที่ให้ถือว่าเปิดวงจร) } — ดู makeCtx()
+function buildGraph(circuit, states, skipWires, ctx = {}) {
   const dsu = new DSU();
   const adj = new Map();
   const termsOf = new Map();
@@ -76,14 +78,48 @@ function buildGraph(circuit, states, skipWires) {
   }
   for (const c of circuit.comps) {
     const def = DEFS[c.type]; if (!def) continue;
+    if (ctx.open?.has(c.id)) continue;
     const view = { ...c, state: states[c.id] || {} };
-    for (const [ta, tb] of def.links(view)) {
+    for (const [ta, tb] of def.links(view, ctx)) {
       const a = key(c.id, ta), b = key(c.id, tb);
       dsu.union(a, b); addAdj(a, b, { kind: 'link', comp: c.id, pole: ta });
+    }
+    // จุดต่อหลวม (ยังต่อถึงกัน แต่มีความต้านทาน) นับเป็นทางต่อในโครงข่าย
+    for (const r of def.resist?.(view) || []) {
+      const a = key(c.id, r.a), b = key(c.id, r.b);
+      dsu.union(a, b); addAdj(a, b, { kind: 'res', comp: c.id, pole: r.a });
     }
   }
   for (const bl of busLinks(circuit)) { dsu.union(bl.a, bl.b); addAdj(bl.a, bl.b, { kind: 'bus', comp: bl.comp, cu: bl.cu }); }
   return { dsu, adj };
+}
+
+// ---------- บริบทการจำลอง: นาฬิกา, สวิตช์ตั้งเวลา/แสงแดดที่มีไฟเลี้ยง, ดิมเมอร์ ----------
+// enabled: สวิตช์ตั้งเวลา/แสงแดดที่ขั้ว L เข้าต่อถึงสาย L และขั้ว N ต่อถึงสาย N ของมิเตอร์ (วงจรในตัวมีไฟเลี้ยง)
+// scale  : สัดส่วนกำลังของโหลดที่อยู่ปลายดิมเมอร์ (เช่น ดิมเมอร์ 50% → โหลด 0.5) · dimLoads: อุปกรณ์ปลายทางของดิมเมอร์แต่ละตัว
+export function makeCtx(circuit, states, extra = {}) {
+  const ctx = { clock: docClock(circuit), enabled: new Set(), scale: new Map(), dimLoads: new Map(), bypassed: new Set(), ...extra };
+  const meter = circuit.comps.find((c) => DEFS[c.type]?.source);
+  const timed = circuit.comps.filter((c) => DEFS[c.type]?.timed);
+  const dims = circuit.comps.filter((c) => DEFS[c.type]?.dimmer);
+  if (timed.length && meter && !states[meter.id]?.blown) {
+    const g = buildGraph(circuit, states, null, { ...ctx, open: new Set(timed.map((c) => c.id)) });
+    const rL = g.dsu.find(key(meter.id, 'L_out')), rN = g.dsu.find(key(meter.id, 'N_out'));
+    for (const t of timed) if (g.dsu.find(key(t.id, 'L_in')) === rL && g.dsu.find(key(t.id, 'N')) === rN && rL !== rN) ctx.enabled.add(t.id);
+  }
+  if (dims.length) {
+    const g = buildGraph(circuit, states, null, { ...ctx, open: new Set(dims.map((c) => c.id)) });
+    for (const d of dims) {
+      const out = g.dsu.find(key(d.id, 'L_out'));
+      if (out === g.dsu.find(key(d.id, 'L_in'))) { ctx.bypassed.add(d.id); ctx.dimLoads.set(d.id, []); continue; } // ต่อลัดข้ามดิมเมอร์
+      const fed = circuit.comps.filter((c) => c.id !== d.id && ['lamp', 'fan', 'socket', 'load'].includes(c.type)
+        && DEFS[c.type].terms(c.props).some((t) => (t.kind === 'L' || t.kind === 'SW') && g.dsu.find(key(c.id, t.id)) === out));
+      ctx.dimLoads.set(d.id, fed.map((c) => c.id));
+      const f = dimFactor(d);
+      for (const c of fed) ctx.scale.set(c.id, (ctx.scale.get(c.id) ?? 1) * f);
+    }
+  }
+  return ctx;
 }
 
 function bfsPath(adj, from, to) {
@@ -147,7 +183,8 @@ function solveLinear(A, b) {
 }
 
 // ---------- คำนวณแรงดัน/กระแส ----------
-function analyze(circuit, states, meter) {
+// องค์ประกอบไฟฟ้าทั้งหมด (สาย หน้าสัมผัส โหลด หลักดิน บัสบาร์ จุดต่อหลวม ฉนวนสายเสื่อม) — ใช้ทั้งคำนวณกระแสและเครื่องวัดฉนวน
+function buildElems(circuit, states, ctx = {}) {
   const elems = [];
   const add = (a, b, R, info) => elems.push({ a, b, g: 1 / R, R, ...info });
   const termSet = new Set();
@@ -156,20 +193,32 @@ function analyze(circuit, states, meter) {
     const a = key(w.from.c, w.from.t), b = key(w.to.c, w.to.t);
     if (!termSet.has(a) || !termSet.has(b)) continue;
     add(a, b, wireR(w), { kind: 'wire', id: w.id });
+    // ฉนวนสายเสื่อม (ตั้งโจทย์): กระแสรั่วเล็กน้อยจากตัวนำลงดิน
+    const ins = Number(w.props?.insul);
+    if (ins > 0) add(a, TE, ins * 1e6, { kind: 'ins', id: w.id });
   }
   for (const c of circuit.comps) {
     const def = DEFS[c.type]; if (!def) continue;
     const view = { ...c, state: states[c.id] || {} };
-    for (const [ta, tb] of def.links(view)) add(key(c.id, ta), key(c.id, tb), R_LINK, { kind: 'link', comp: c.id, ta, tb });
+    if (!ctx.open?.has(c.id)) {
+      for (const [ta, tb] of def.links(view, ctx)) add(key(c.id, ta), key(c.id, tb), R_LINK, { kind: 'link', comp: c.id, ta, tb });
+      for (const r of def.resist?.(view) || []) add(key(c.id, r.a), key(c.id, r.b), r.R, { kind: 'res', comp: c.id, ta: r.a, tb: r.b });
+    }
+    const k = ctx.scale?.get(c.id) ?? 1;
     for (const ld of def.loads(view)) {
-      if (!(ld.P > 0)) continue;
-      const S = ld.P / (ld.PF || 1);
+      if (!(ld.P > 0) || !(k > 0)) continue;
+      const S = ld.P * k / (ld.PF || 1);
       add(key(c.id, ld.a), key(c.id, ld.b), (V_NOMINAL * V_NOMINAL) / S, { kind: 'load', comp: c.id });
     }
     if (def.faults && view.state.fault === 'leak') add(key(c.id, 'L'), key(c.id, 'G'), V_NOMINAL / LEAK_A, { kind: 'leak', comp: c.id });
     if (def.earth) add(key(c.id, 'E'), TE, Math.max(0.1, Number(c.props.R) || 5), { kind: 'rod', comp: c.id });
   }
   for (const bl of busLinks(circuit)) add(bl.a, bl.b, R_LINK, { kind: 'bus', comp: bl.comp, cu: bl.cu, role: bl.role });
+  return { elems, add };
+}
+
+function analyze(circuit, states, meter, ctx = {}) {
+  const { elems, add } = buildElems(circuit, states, ctx);
   const fixed = new Map();
   if (meter) {
     add(TE, key(meter.id, 'N_out'), R_SUPPLY_EARTH, { kind: 'tx' });
@@ -233,9 +282,9 @@ function isDownstream(gOff, y, Lk) {
 }
 
 // ---------- เลือกตัวป้องกันที่อยู่ "ปลายน้ำ" สุด (ใกล้จุดเกิดเหตุ) ----------
-function pickDownstream(circuit, states, cands, Lk) {
+function pickDownstream(circuit, states, cands, Lk, ctx) {
   if (cands.length <= 1) return cands[0];
-  const g2 = new Map(cands.map((c) => [c.id, buildGraph(circuit, { ...states, [c.id]: { ...states[c.id], on: false } })]));
+  const g2 = new Map(cands.map((c) => [c.id, buildGraph(circuit, { ...states, [c.id]: { ...states[c.id], on: false } }, null, ctx)]));
   const downstreamOf = (x, y) => { // y อยู่ถัดจาก x (ตัด x แล้ว ขั้วเข้าของ y ไม่มีไฟ)
     const g = g2.get(x.id);
     return g.dsu.find(key(y.id, 'L_in')) !== g.dsu.find(Lk);
@@ -272,7 +321,8 @@ export function solve(circuit, opts = {}) {
     if (states[meter.id].blown) break;
 
     // ---- 1) ลัดวงจรตรง (L ชน N โดยไม่ผ่านโหลด) → Magnetic Trip ----
-    const g = buildGraph(circuit, states);
+    const ctx = makeCtx(circuit, states);
+    const g = buildGraph(circuit, states, null, ctx);
     if (g.dsu.find(Lk) === g.dsu.find(Nk)) {
       const shortPath = bfsPath(g.adj, Lk, Nk) || [];
       const sw = shortPath.filter((e) => e.kind === 'wire').map((e) => e.id);
@@ -280,7 +330,7 @@ export function solve(circuit, opts = {}) {
       const Ik = V_NOMINAL / (Z_SUPPLY + sw.reduce((s, id) => s + wireR(wireById.get(id)), 0));
       const clearing = circuit.comps.filter((c) => {
         if (!prot(c, states[c.id]).oc || !states[c.id].on) return false;
-        const g2 = buildGraph(circuit, { ...states, [c.id]: { ...states[c.id], on: false } });
+        const g2 = buildGraph(circuit, { ...states, [c.id]: { ...states[c.id], on: false } }, null, ctx);
         return g2.dsu.find(Lk) !== g2.dsu.find(Nk);
       });
       sw.forEach((id) => faultWires.add(id));
@@ -289,14 +339,14 @@ export function solve(circuit, opts = {}) {
         events.push({ type: 'blown', id: meter.id, cause: 'short', I: Ik, wires: sw, comps: shortComps });
         break;
       }
-      const chosen = pickDownstream(circuit, states, clearing, Lk);
+      const chosen = pickDownstream(circuit, states, clearing, Lk, ctx);
       states[chosen.id] = { ...states[chosen.id], on: false, tripped: 'short' };
       events.push({ type: 'trip', id: chosen.id, cause: 'short', I: Ik, In: Number(chosen.props.rating), wires: sw, comps: shortComps.filter((id) => id !== chosen.id) });
       continue;
     }
 
     // ---- 2) คำนวณกระแสจริง แล้วตรวจอุปกรณ์ป้องกัน ----
-    const an = analyze(circuit, states, meter);
+    const an = analyze(circuit, states, meter, ctx);
     const mag = [], rcd = [], thermal = [];
     for (const c of circuit.comps) {
       const st = states[c.id], p = prot(c, st);
@@ -308,7 +358,7 @@ export function solve(circuit, opts = {}) {
     }
     const cause = mag.length ? 'magnetic' : rcd.length ? 'leak' : thermal.length && !opts.deferThermal ? 'overload' : null;
     if (!cause) break;
-    const chosen = pickDownstream(circuit, states, cause === 'magnetic' ? mag : cause === 'leak' ? rcd : thermal, Lk);
+    const chosen = pickDownstream(circuit, states, cause === 'magnetic' ? mag : cause === 'leak' ? rcd : thermal, Lk, ctx);
     // ไฟรั่ว: กะพริบสายดินที่กระแสรั่วไหลผ่าน และเครื่องที่รั่ว
     const evWires = cause === 'leak'
       ? an.elems.filter((e) => e.kind === 'wire' && Math.abs(e.I) > 1e-3 && (kinds.get(e.a) === 'G' || kinds.get(e.b) === 'G')).map((e) => e.id)
@@ -325,9 +375,10 @@ export function solve(circuit, opts = {}) {
 
   // ---------- สถานะสุดท้าย ----------
   const live = !!meter && !states[meter.id].blown;
-  const an = meter ? analyze(circuit, states, meter) : null;
+  const ctx = makeCtx(circuit, states);
+  const an = meter ? analyze(circuit, states, meter, ctx) : null;
   const volt = (k) => (an ? an.volt(k) : null);
-  const g = buildGraph(circuit, states);
+  const g = buildGraph(circuit, states, null, ctx);
   const rootN = meter ? g.dsu.find(Nk) : null;
   const rods = circuit.comps.filter((c) => DEFS[c.type]?.earth);
   const earthRoots = new Set(rods.map((c) => g.dsu.find(key(c.id, 'E'))));
@@ -373,12 +424,13 @@ export function solve(circuit, opts = {}) {
     const def = DEFS[c.type]; if (!def) continue;
     const info = { on: false, I: 0, V: 0 };
     const view = { ...c, state: states[c.id] };
+    const kScale = ctx.scale.get(c.id) ?? 1; // โหลดปลายดิมเมอร์/ตัวปรับรอบ
     for (const ld of def.loads(view)) {
       const va = volt(key(c.id, ld.a)), vb = volt(key(c.id, ld.b));
-      if (va === null || vb === null || !(ld.P > 0)) continue;
+      if (va === null || vb === null || !(ld.P > 0) || !(kScale > 0)) continue;
       const Vl = Math.abs(va - vb);
       if (Vl < V_NOMINAL * 0.5) continue; // แรงดันไม่พอ ถือว่าไม่ทำงาน
-      const R = (V_NOMINAL * V_NOMINAL) / (ld.P / (ld.PF || 1));
+      const R = (V_NOMINAL * V_NOMINAL) / (ld.P * kScale / (ld.PF || 1));
       const I = Vl / R, P = (Vl * Vl / R) * (ld.PF || 1);
       info.on = true; info.I += I; info.V = Vl; info.P = (info.P || 0) + P;
       totalP += P;
@@ -398,6 +450,29 @@ export function solve(circuit, opts = {}) {
       info.live = vl !== null && vn !== null && Math.abs(vl - vn) > V_NOMINAL / 2;
     }
     if (DEFS[c.type].protect && prot(c, states[c.id]).rcd) info.leak = an ? an.imbalance(c.id) : 0;
+    if (ctx.scale.has(c.id)) info.scale = ctx.scale.get(c.id); // อยู่ปลายดิมเมอร์/ตัวปรับรอบ
+    // สวิตช์ 4 ทาง / ตั้งเวลา / แสงแดด: สถานะหน้าสัมผัส
+    if (def.timed) {
+      info.enabled = ctx.enabled.has(c.id);
+      info.closed = timedClosed(c, ctx);
+      if (potential(key(c.id, 'L_in')) === 'L' && !info.enabled) warnings.push(`${c.label}: ${def.name} มีไฟเข้าแต่ยังไม่ได้ต่อขั้ว N — วงจรในตัวไม่มีไฟเลี้ยงจึงไม่ทำงาน ต้องเดินสาย N มาที่ขั้ว N ด้วย`);
+    }
+    if (def.dimmer) {
+      const fed = ctx.dimLoads.get(c.id) || [];
+      const comp = (id) => circuit.comps.find((x) => x.id === id);
+      const totW = fed.reduce((s, id) => { const x = comp(id); return s + (x.type === 'lamp' ? Number(x.props.watt) || 0 : x.type === 'socket' ? Number(x.props.plugW) || 0 : Number(x.props.W) || 0); }, 0);
+      info.factor = dimFactor(c); info.loads = fed; info.totW = totW;
+      if (ctx.bypassed.has(c.id)) warnings.push(`${c.label}: สาย L เข้าและ L ออกของดิมเมอร์ต่อถึงกันโดยตรง (ต่อลัดข้าม) — ดิมเมอร์จึงปรับระดับไม่ได้`);
+      const isFan = c.props.kind === 'fan';
+      for (const id of fed) {
+        const x = comp(id);
+        if (x.type === 'socket') warnings.push(`${c.label}: ไม่ควรต่อ${isFan ? 'ตัวปรับรอบ' : 'ดิมเมอร์'}กับเต้ารับ ${x.label} — เครื่องใช้ที่เสียบอาจเสียหาย`);
+        else if (x.type === 'load' && x.props.kind !== 'general') warnings.push(`${c.label}: ไม่ควรใช้${isFan ? 'ตัวปรับรอบ' : 'ดิมเมอร์'}กับ${({ air: 'แอร์', pump: 'ปั๊มน้ำ', heater: 'เครื่องทำน้ำอุ่น' })[x.props.kind]} ${x.label} — มอเตอร์/ฮีตเตอร์และวงจรควบคุมของเครื่องอาจเสียหาย`);
+        else if (x.type === 'fan' && !isFan) warnings.push(`${c.label}: ใช้ดิมเมอร์หลอดไฟกับพัดลม ${x.label} — ควรเปลี่ยนชนิดเป็น "ตัวปรับรอบพัดลม" (มอเตอร์อาจครางและร้อน)`);
+        else if (x.type === 'lamp' && isFan) warnings.push(`${c.label}: ใช้ตัวปรับรอบพัดลมกับหลอดไฟ ${x.label} — ควรเปลี่ยนชนิดเป็น "ดิมเมอร์หลอดไฟ" (และหลอด LED ต้องเป็นรุ่นที่หรี่ได้)`);
+      }
+      if (totW > Number(c.props.maxW)) warnings.push(`${c.label}: โหลดปลายทางรวม ${totW} W เกินพิกัด ${c.props.maxW} W ของ${isFan ? 'ตัวปรับรอบ' : 'ดิมเมอร์'} — จะร้อนและเสียหาย`);
+    }
     // แรงดันสัมผัสที่โครงเครื่อง (เทียบกับดินจริง)
     if (def.faults) {
       const vg = volt(key(c.id, 'G'));
@@ -411,6 +486,18 @@ export function solve(circuit, opts = {}) {
       }
     }
     comps[c.id] = info;
+  }
+
+  // ---- จุดต่อหลวมในกล่องพักสาย: ความร้อน I²R ที่จุดต่อ (เบรกเกอร์ไม่ตัด แต่จุดต่อร้อน) ----
+  for (const c of circuit.comps.filter((x) => DEFS[x.type]?.resist)) {
+    const e = (an?.elems || []).find((x) => x.kind === 'res' && x.comp === c.id);
+    const id = c.props.loose && c.props.loose !== 'none' ? c.props.loose : null;
+    const j = { term: id, level: id ? c.props.looseLevel : null, I: 0, P: 0, Vd: 0, R: e?.R || 0, heat: '' };
+    if (e) { j.I = Math.abs(e.I); j.P = j.I * j.I * e.R; j.Vd = j.I * e.R; }
+    j.heat = j.P >= JOINT_HOT_W ? 'hot' : j.P >= JOINT_WARM_W ? 'warm' : '';
+    comps[c.id] = { ...(comps[c.id] || {}), joint: j };
+    if (j.heat === 'hot') warnings.push(`อันตราย: จุดต่อขั้ว ${id} ใน ${c.label} หลวม ร้อน ${j.P.toFixed(0)} W (กระแส ${j.I.toFixed(1)} A) — เบรกเกอร์ไม่ตัดเพราะกระแสไม่เกินพิกัด แต่จุดต่ออาจไหม้ ต้องขันให้แน่น`);
+    else if (j.heat === 'warm') warnings.push(`จุดต่อขั้ว ${id} ใน ${c.label} เริ่มร้อน ${j.P.toFixed(1)} W (กระแส ${j.I.toFixed(1)} A แรงดันตกที่จุดต่อ ${j.Vd.toFixed(1)} V) — ตรวจและขันจุดต่อ`);
   }
 
   // ---- ใช้งานเกินพิกัด (ยังไม่ถึงจุดทริป หรือรอสะสมความร้อน) ----
@@ -487,7 +574,8 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
     if (c.type === 'meter') s.blown = false;
     base[c.id] = s;
   }
-  const gb = buildGraph(circuit, base);
+  const ctxB = makeCtx(circuit, base);
+  const gb = buildGraph(circuit, base, null, ctxB);
   const checks = {};
   const compById = new Map(circuit.comps.map((c) => [c.id, c]));
   const inCab = (id) => { const c = compById.get(id); return !!c && (c.type === 'consumer_unit' || !!c.parent); };
@@ -499,7 +587,7 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
     const ocs = circuit.comps.filter((c) => prot(c, base[c.id]).oc);
     const W = new Map(), G = new Map();
     for (const c of ocs) {
-      const gOff = buildGraph(circuit, { ...base, [c.id]: { ...base[c.id], on: false } });
+      const gOff = buildGraph(circuit, { ...base, [c.id]: { ...base[c.id], on: false } }, null, ctxB);
       G.set(c.id, gOff);
       const off = liveSet(gOff);
       W.set(c.id, new Set([...all].filter((id) => !off.has(id))));
@@ -529,7 +617,7 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
     if ('on' in s || DEFS[c.type]?.toggle === 'onoff') s.on = false;
     open[c.id] = s;
   }
-  const gw = buildGraph(circuit, open);
+  const gw = buildGraph(circuit, open, null, { open: new Set(circuit.comps.filter((c) => DEFS[c.type]?.dimmer).map((c) => c.id)) });
   const wiresAt = (k) => circuit.wires.filter((w) => key(w.from.c, w.from.t) === k || key(w.to.c, w.to.t) === k);
   for (const cu of circuit.comps.filter((c) => c.type === 'consumer_unit')) {
     const nBar = gw.dsu.find(key(cu.id, 'N1')), gBar = gw.dsu.find(key(cu.id, 'G1'));
@@ -596,7 +684,7 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
       if (bonds.length > 1) warnings.push(`มีจุดต่อ N-G ${bonds.length} จุด — ระบบ TN-C-S ต้องมีเพียง 1 จุดที่ตู้เมน (จุดที่เกินทำให้กระแสนิวทรัลไหลในสายดิน)`);
       const rcdOpen = {};
       for (const c of circuit.comps) rcdOpen[c.id] = prot(c, base[c.id]).rcd ? { ...base[c.id], on: false } : base[c.id];
-      const gx = buildGraph(circuit, rcdOpen, new Set(bonds.map((b) => b.w.id)));
+      const gx = buildGraph(circuit, rcdOpen, new Set(bonds.map((b) => b.w.id)), ctxB);
       const after = bonds.filter((b) => gx.dsu.find(b.n) !== gx.dsu.find(Nk));
       if (after.length) warnings.push('จุดต่อ N-G อยู่หลัง RCD — กระแสนิวทรัลบางส่วนไหลกลับทางสายดินโดยไม่ผ่าน RCD ทำให้ RCD ตัดเอง ต้องย้ายไปต่อก่อน RCD');
       else if (bonds.length === 1) notes.push('จุดต่อ N-G มี 1 จุด อยู่ก่อน RCD ถูกต้องตามระบบ TN-C-S');
@@ -628,11 +716,13 @@ export function circuitsOf(circuit) {
     if (DEFS[c.type]?.protect) s.on = true;
     if (DEFS[c.type]?.faults) s.fault = null;
     if (c.type === 'switch1') s.on = true;
-    if (c.type === 'switch2') s.pos = 'both';
+    if (c.type === 'switch2' || c.type === 'switch4') s.pos = 'both';
     if (c.type === 'meter') s.blown = false;
     base[c.id] = s;
   }
-  const gb = buildGraph(circuit, base);
+  // ดิมเมอร์และสวิตช์ตั้งเวลา/แสงแดด: ถือว่าปิดวงจร (เหมือนสวิตช์เปิดอยู่)
+  const ctx = { clock: docClock(circuit), allOn: true };
+  const gb = buildGraph(circuit, base, null, ctx);
   if (gb.dsu.find(Lk) === gb.dsu.find(Nk)) return out;
   const loadsLive = (g) => new Set(circuit.comps.filter((c) => {
     const ld = DEFS[c.type]?.loads({ ...c, state: base[c.id] }) || [];
@@ -642,7 +732,7 @@ export function circuitsOf(circuit) {
   const devs = circuit.comps.filter((c) => { const p = prot(c, base[c.id]); return p.oc || p.rcd; });
   const S = new Map(), G = new Map();
   for (const d of devs) {
-    const gOff = buildGraph(circuit, { ...base, [d.id]: { ...base[d.id], on: false } });
+    const gOff = buildGraph(circuit, { ...base, [d.id]: { ...base[d.id], on: false } }, null, ctx);
     G.set(d.id, gOff);
     const off = loadsLive(gOff);
     S.set(d.id, new Set([...all].filter((id) => !off.has(id))));
@@ -660,7 +750,8 @@ export function circuitsOf(circuit) {
 
 // ขั้ว 2 ขั้วต่อถึงกันโดยตรงไหม (ผ่านสายไฟ/หน้าสัมผัสที่ปิดอยู่ ไม่ผ่านโหลด)
 export function isConnected(circuit, a, b) {
-  const g = buildGraph(circuit, cloneStates(circuit));
+  const st = cloneStates(circuit);
+  const g = buildGraph(circuit, st, null, makeCtx(circuit, st));
   const ra = g.dsu.find(a);
   return ra !== null && ra === g.dsu.find(b);
 }
@@ -679,4 +770,46 @@ export function probeVoltage(result, k1, k2) {
   const a = result?.voltages?.[k1], b = result?.voltages?.[k2];
   if (a === null || a === undefined || b === null || b === undefined) return null;
   return Math.abs(a - b);
+}
+
+// ---------- เครื่องวัดฉนวน (Megger 500 V) ----------
+// วัดความต้านทานระหว่างจุด a กับ b (key ของขั้ว หรือ TRUE_EARTH) ในสภาพปัจจุบัน (states หลังจำลองแล้ว)
+// คิดเฉพาะทางที่มีความต้านทานสูง: โหลด (หลอด/เครื่องใช้คร่อมสาย), ไฟรั่วจำลอง, ฉนวนสายเสื่อม, หลักดิน
+// สาย หน้าสัมผัสที่ปิด บัสบาร์ จุดต่อ และขดลวดหม้อแปลง (L–N ฝั่งการไฟฟ้า) ถือว่าต่อถึงกัน
+// คืนค่า { R: Ω (Infinity = ไม่มีทางต่อ), viaLoad: ค่าต่ำเพราะมีโหลดคร่อมอยู่ }
+export function insulationTest(circuit, states, a, b) {
+  const ctx = makeCtx(circuit, states);
+  const { elems, add } = buildElems(circuit, states, ctx);
+  const meter = circuit.comps.find((c) => DEFS[c.type]?.source);
+  if (meter) {
+    add(key(meter.id, 'L_out'), key(meter.id, 'N_out'), 0.05, { kind: 'tx' }); // ขดลวดหม้อแปลง
+    add(TE, key(meter.id, 'N_out'), R_SUPPLY_EARTH, { kind: 'tx' });
+  }
+  const dsu = new DSU();
+  dsu.add(a); dsu.add(b); dsu.add(TE);
+  for (const e of elems) { dsu.add(e.a); dsu.add(e.b); if (e.R <= 2) dsu.union(e.a, e.b); }
+  const A = dsu.find(a), B = dsu.find(b);
+  if (A === B) return { R: 0, viaLoad: false };
+  const big = elems.filter((e) => e.R > 2).map((e) => ({ ...e, a: dsu.find(e.a), b: dsu.find(e.b) })).filter((e) => e.a !== e.b);
+  // จุดที่ไปถึงได้จาก a
+  const nbr = new Map();
+  for (const e of big) { (nbr.get(e.a) || nbr.set(e.a, []).get(e.a)).push(e.b); (nbr.get(e.b) || nbr.set(e.b, []).get(e.b)).push(e.a); }
+  const reach = new Set([A]); const q = [A];
+  while (q.length) { const u = q.shift(); for (const v of nbr.get(u) || []) if (!reach.has(v)) { reach.add(v); q.push(v); } }
+  if (!reach.has(B)) return { R: Infinity, viaLoad: false };
+  // จ่ายกระแส 1 A เข้าที่ a ออกที่ b (ต่อลงศูนย์) → R = V(a)
+  const nodes = [...reach].filter((k) => k !== B), idx = new Map(nodes.map((k, i) => [k, i]));
+  const n = nodes.length, M = Array.from({ length: n }, () => new Array(n).fill(0)), rhs = new Array(n).fill(0);
+  for (const e of big) {
+    if (!reach.has(e.a)) continue;
+    const ia = idx.get(e.a), ib = idx.get(e.b);
+    if (ia !== undefined) { M[ia][ia] += e.g; if (ib !== undefined) M[ia][ib] -= e.g; }
+    if (ib !== undefined) { M[ib][ib] += e.g; if (ia !== undefined) M[ib][ia] -= e.g; }
+  }
+  rhs[idx.get(A)] = 1;
+  const x = solveLinear(M, rhs);
+  const V = (k) => (k === B ? 0 : x[idx.get(k)] ?? 0);
+  const R = V(A);
+  const viaLoad = big.some((e) => (e.kind === 'load') && reach.has(e.a) && Math.abs(V(e.a) - V(e.b)) * e.g > 0.1);
+  return { R, viaLoad };
 }

@@ -63,5 +63,7 @@ export function validateDoc(d) {
   d.seq = Number.isFinite(d.seq) ? d.seq : d.comps.length + d.wires.length + 1;
   d.name = String(d.name || 'แบบงานนำเข้า');
   d.mode = String(d.mode || 'sandbox');
+  // นาฬิกาจำลอง (ไม่บังคับ): ไฟล์เก่าไม่มี = 12:00
+  if ('clock' in d && !(Number.isFinite(d.clock) && d.clock >= 0 && d.clock < 1440)) delete d.clock;
   return d;
 }

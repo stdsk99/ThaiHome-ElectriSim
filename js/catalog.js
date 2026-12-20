@@ -12,6 +12,37 @@ export const R_SUPPLY_EARTH = 1;     // ดินฝั่งหม้อแป�
 export const Z_SUPPLY = 0.2;         // อิมพีแดนซ์ระบบจ่ายไฟถึงมิเตอร์ ใช้ประมาณกระแสลัดวงจร (Ω)
 export const LEAK_A = 0.035;         // ปุ่มจำลองไฟรั่ว 35 mA
 export const DEFAULT_WIRE = { type: 'L', size: 2.5, length: 10 };
+
+// ---------- ค่าที่ตั้งเองเพื่อการเรียน (ชุดอุปกรณ์ใหม่ 20 ธ.ค. 2569) — ยังไม่ได้ตรวจกับเล่มมาตรฐานโดยตรง ----------
+export const JOINT_R = { slight: 0.2, heavy: 1 };   // จุดต่อหลวมในกล่องพักสาย: หลวมเล็กน้อย / หลวมมาก (Ω) · 'open' = หลุด
+export const JOINT_WARM_W = 5;                       // ความร้อนที่จุดต่อ ≥ 5 W = อุ่น (เริ่มเปลี่ยนสี)
+export const JOINT_HOT_W = 20;                       // ≥ 20 W = ร้อนอันตราย (แดง มีควัน)
+export const MEGGER_V = 500;                         // เครื่องวัดฉนวน 500 V DC
+export const INSUL_PASS_MOHM = 1;                    // ผ่านเมื่อ ≥ 1 MΩ (อ้าง IEC 60364-6 สำหรับวงจรแรงดันต่ำ ≤ 500 V)
+export const INSUL_GOOD_MOHM = 200;                  // ฉนวนดี: เครื่องอ่านได้มากกว่า 200 MΩ
+export const EARTH_PASS_OHM = 5;                     // หลักดินผ่านเมื่อ ≤ 5 Ω (ตามที่เอกสารสอนอ้าง วสท.)
+export const DEFAULT_CLOCK = 12 * 60;                // นาฬิกาจำลองเริ่มต้น 12:00 (ไฟล์เก่าที่ยังไม่มีนาฬิกา)
+export const TEST_NOTE =
+  'เกณฑ์ในโปรแกรม: ฉนวนผ่านเมื่อ ≥ 1 MΩ ที่ 500 V (อ้าง IEC 60364-6) · หลักดินผ่านเมื่อ ≤ 5 Ω (ตามเอกสารสอนที่อ้าง วสท.) ' +
+  '· ความต้านทานจุดหลวม 0.2/1 Ω และเกณฑ์ความร้อน 5 W/20 W เป็นค่าที่ตั้งเองเพื่อการเรียน · ยังไม่ได้ตรวจกับเล่มมาตรฐานโดยตรง';
+export const DIMMER_NOTE =
+  'ดิมเมอร์/ตัวปรับรอบคิดแบบง่าย: ตั้ง 50% กำลังและกระแสของโหลดปลายทางเหลือครึ่ง (ตัวปรับรอบระดับ 1–5 = 20–100%) ' +
+  'เป็นค่าประมาณเพื่อการเรียน ไม่จำลองรูปคลื่น · พัดลมเพดาน 70 W และพิกัดดิมเมอร์ 300 W เป็นค่าตั้งต้นที่ตั้งเอง';
+// เวลา "HH:MM" → นาทีตั้งแต่เที่ยงคืน
+export function parseHM(s) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(s ?? '').trim());
+  if (!m) return null;
+  const h = Number(m[1]), mi = Number(m[2]);
+  return h < 24 && mi < 60 ? h * 60 + mi : null;
+}
+export function fmtHM(t) { const v = ((Math.round(Number(t)) % 1440) + 1440) % 1440; return String(Math.floor(v / 60)).padStart(2, '0') + ':' + String(v % 60).padStart(2, '0'); }
+// เวลา t อยู่ในช่วงเปิด on → off ไหม (ข้ามเที่ยงคืนได้ เช่น 18:30 → 06:00)
+export function inWindow(t, on, off) {
+  const a = parseHM(on), b = parseHM(off);
+  if (a === null || b === null || a === b) return false;
+  return a < b ? t >= a && t < b : t >= a || t < b;
+}
+export function docClock(doc) { const t = Number(doc?.clock); return Number.isFinite(t) && t >= 0 && t < 1440 ? t : DEFAULT_CLOCK; }
 // เบรกเกอร์ตัดทันที (Magnetic) เมื่อกระแส ≥ จำนวนเท่าของ In: Curve B = 5 เท่า, Curve C = 10 เท่า
 export function magMultiple(c) { return c.props.curve === 'B' ? 5 : 10; }
 // กระแสสูงสุดของมิเตอร์ เช่น 15(45)A → 45 A
@@ -78,6 +109,10 @@ const MOUNT_PROP = {
   options: [{ value: 'wired', label: 'แบบ 2 ขั้ว (เดินสาย L เข้าเอง)' }, { value: 'bus', label: 'แบบเสียบบัสบาร์ (รับ L จากบัสบาร์)' }],
 };
 const box = (w, h) => ({ x: -w / 2, y: -h / 2, w, h });
+// ขั้วของกล่องพักสาย: L1–L4, N1–N4, G1–G4 · วางแถว L N G เรียงซ้าย→ขวา (ขั้วห่างกัน 20 px ตามกริด สายจะไม่ทับขั้วแถวอื่น)
+export const JB_ROW_X0 = { L: -120, N: -20, G: 80 };
+export const jbTermX = (id) => JB_ROW_X0[id[0]] + (Number(id[1]) - 1) * 20;
+const JB_TERMS = ['L', 'N', 'G'].flatMap((r) => [1, 2, 3, 4].map((i) => r + i));
 
 // ไฟรั่ว/ลัดวงจร เก็บใน state.fault (กดปุ่มในแผง Properties): shortLN, shortLG, leak (35 mA L→G)
 
@@ -91,7 +126,8 @@ export const LOAD_KINDS = {
 
 // ---------- นิยามอุปกรณ์ ----------
 // terms(props)       : ขั้วต่อ (พิกัดสัมพัทธ์กับจุดยึดของอุปกรณ์ หน่วย px)
-// links(comp)        : คู่ขั้วที่ต่อถึงกันภายในอุปกรณ์ ณ สถานะปัจจุบัน (ความต้านทาน ≈ 0)
+// links(comp, ctx)   : คู่ขั้วที่ต่อถึงกันภายในอุปกรณ์ ณ สถานะปัจจุบัน (ความต้านทาน ≈ 0) · ctx = { clock, enabled, allOn } จาก solver
+// resist(comp)       : (ถ้ามี) ความต้านทานภายในอุปกรณ์ [{a, b, R}] เช่น จุดต่อหลวมในกล่องพักสาย
 // loads(comp)        : โหลดที่ต่อคร่อมขั้ว {a, b, P(W), PF}
 // protect            : ความสามารถป้องกัน { oc: ตัดกระแสเกิน/ลัดวงจร, rcd: ตัดไฟรั่ว }
 // din                : จำนวนโมดูลบนราง DIN (0 = ไม่ใช่อุปกรณ์ราง)
@@ -159,6 +195,34 @@ export const DEFS = {
     links: (c) => {
       const ids = []; for (let i = 1; i <= Number(c.props.ways); i++) ids.push('P' + i);
       return chain(ids);
+    },
+    loads: () => [],
+  },
+
+  // กล่องพักสาย + เทอร์มินัล: แถว L, N, G แถวละ 4 ขั้ว ขั้วในแถวเดียวกันต่อถึงกัน
+  // ตั้งขั้วที่ต่อหลวมได้ (ใช้ตั้งโจทย์): หลวมเล็กน้อย 0.2 Ω / หลวมมาก 1 Ω / หลุด (เท่ากับสายขาด)
+  jbox: {
+    name: 'กล่องพักสาย + เทอร์มินัล', group: 'แหล่งจ่าย & โครงสร้าง', din: 0, prefix: 'JB',
+    props: {
+      loose: { label: 'ขั้วที่ต่อหลวม (ตั้งโจทย์)', type: 'select', default: 'none',
+        options: [{ value: 'none', label: 'ไม่มี (ขันแน่นทุกขั้ว)' }, ...JB_TERMS.map((id) => ({ value: id, label: 'ขั้ว ' + id }))] },
+      looseLevel: { label: 'ระดับการหลวม', type: 'select', default: 'heavy', show: (p) => p.loose && p.loose !== 'none',
+        options: [{ value: 'slight', label: `หลวมเล็กน้อย (${JOINT_R.slight} Ω)` }, { value: 'heavy', label: `หลวมมาก (${JOINT_R.heavy} Ω)` }, { value: 'open', label: 'หลุด (เท่ากับสายขาด)' }] },
+    },
+    state: {},
+    box: () => ({ x: -140, y: -30, w: 300, h: 70 }),
+    terms: () => JB_TERMS.map((id) => ({ id, x: jbTermX(id), y: 0, kind: id[0], label: 'แถว ' + id[0] + ' ขั้ว ' + id[1] })),
+    links: (c) => {
+      const out = [];
+      for (const r of ['L', 'N', 'G']) out.push(...chain([1, 2, 3, 4].map((i) => r + i).filter((id) => id !== c.props.loose)));
+      return out;
+    },
+    // จุดต่อหลวม = ความต้านทานอนุกรมระหว่างขั้วนั้นกับแถวของมัน (หลุด = ไม่ต่อเลย)
+    resist: (c) => {
+      const id = c.props.loose, R = JOINT_R[c.props.looseLevel];
+      if (!id || id === 'none' || !JB_TERMS.includes(id) || !R) return [];
+      const other = [1, 2, 3, 4].map((i) => id[0] + i).find((x) => x !== id);
+      return [{ a: id, b: other, R }];
     },
     loads: () => [],
   },
@@ -266,6 +330,58 @@ export const DEFS = {
     links: (c) => (c.state.pos === 'both' ? [['COM', 'T1'], ['COM', 'T2']] : [['COM', c.state.pos === 2 ? 'T2' : 'T1']]), // 'both' ใช้ภายใน solver เพื่อหาโหลดของแต่ละวงจร
     loads: () => [], toggle: 'pos2',
   },
+  switch4: {
+    name: 'สวิตช์ 4 ทาง (กลางบันได)', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'S4',
+    props: {}, state: { pos: 'straight' },
+    box: () => box(60, 60),
+    terms: () => [
+      { id: 'A1', x: -20, y: -40, kind: 'SW', label: 'A1' },
+      { id: 'A2', x: 20, y: -40, kind: 'SW', label: 'A2' },
+      { id: 'B1', x: -20, y: 40, kind: 'SW', label: 'B1' },
+      { id: 'B2', x: 20, y: 40, kind: 'SW', label: 'B2' },
+    ],
+    // ท่าตรง A1–B1, A2–B2 · ท่าไขว้ A1–B2, A2–B1 · 'both' ใช้ภายใน solver เพื่อหาโหลดของแต่ละวงจร
+    links: (c) => (c.state.pos === 'both' ? [['A1', 'B1'], ['A2', 'B2'], ['A1', 'B2'], ['A2', 'B1']]
+      : c.state.pos === 'cross' ? [['A1', 'B2'], ['A2', 'B1']] : [['A1', 'B1'], ['A2', 'B2']]),
+    loads: () => [], toggle: 'pos4',
+  },
+  dimmer: {
+    name: 'ดิมเมอร์ / ตัวปรับรอบพัดลม', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'DM',
+    props: {
+      kind: { label: 'ชนิด', type: 'select', default: 'lamp', options: [{ value: 'lamp', label: 'ดิมเมอร์หลอดไฟ (0–100%)' }, { value: 'fan', label: 'ตัวปรับรอบพัดลม (ระดับ 1–5)' }] },
+      pct: { label: 'ความสว่าง (%)', type: 'select', options: opts([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]), default: 100, show: (p) => p.kind !== 'fan' },
+      speed: { label: 'ระดับรอบ', type: 'select', options: [0, 1, 2, 3, 4, 5].map((v) => ({ value: v, label: v ? 'ระดับ ' + v : 'ปิด' })), default: 3, show: (p) => p.kind === 'fan' },
+      maxW: { label: 'พิกัดโหลดสูงสุด (W)', type: 'number', min: 50, max: 2000, step: 50, default: 300 },
+    },
+    state: {},
+    box: () => box(40, 60),
+    terms: () => [
+      { id: 'L_in', x: 0, y: -40, kind: 'L', label: 'L เข้า' },
+      { id: 'L_out', x: 0, y: 40, kind: 'SW', label: 'L ออก' },
+    ],
+    links: (c, ctx) => (ctx?.allOn || dimFactor(c) > 0 ? [['L_in', 'L_out']] : []),
+    loads: () => [], dimmer: true,
+  },
+  photo_sw: {
+    name: 'สวิตช์แสงแดด (Photo Switch)', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'PS',
+    props: {
+      on: { label: 'เปิดไฟเมื่อมืด (เวลา)', type: 'time', default: '18:30' },
+      off: { label: 'ปิดไฟเมื่อสว่าง (เวลา)', type: 'time', default: '06:00' },
+    },
+    state: {},
+    box: () => box(60, 60), terms: () => TIMED_TERMS,
+    links: timedLinks, loads: () => [], timed: true,
+  },
+  timer_sw: {
+    name: 'สวิตช์ตั้งเวลา (Timer)', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'TS',
+    props: {
+      on: { label: 'เวลาเปิด', type: 'time', default: '18:00' },
+      off: { label: 'เวลาปิด', type: 'time', default: '22:00' },
+    },
+    state: {},
+    box: () => box(60, 60), terms: () => TIMED_TERMS,
+    links: timedLinks, loads: () => [], timed: true,
+  },
   socket: {
     name: 'เต้ารับมีกราวด์ 3 ขา', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'P',
     props: {
@@ -295,6 +411,23 @@ export const DEFS = {
     links: () => [],
     loads: (c) => [{ a: 'L', b: 'N', P: Number(c.props.watt) || 0, PF: 1 }],
   },
+  fan: {
+    name: 'พัดลมเพดาน', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'F',
+    props: {
+      W: { label: 'กำลังไฟ (W)', type: 'number', min: 10, max: 500, step: 5, default: 70 },
+      PF: { label: 'ตัวประกอบกำลัง PF', type: 'number', min: 0.3, max: 1, step: 0.05, default: 0.9 },
+    },
+    state: { fault: null },
+    box: () => ({ x: -80, y: -50, w: 160, h: 120 }),
+    terms: () => [
+      { id: 'L', x: -20, y: -60, kind: 'SW', label: 'L' },
+      { id: 'N', x: 0, y: -60, kind: 'N', label: 'N' },
+      { id: 'G', x: 20, y: -60, kind: 'G', label: 'G (โครงโลหะ)' },
+    ],
+    links: faultLinks,
+    loads: (c) => [{ a: 'L', b: 'N', P: Number(c.props.W) || 0, PF: Number(c.props.PF) || 1 }],
+    faults: true,
+  },
   load: {
     name: 'โหลดปรับค่า', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'LD',
     props: {
@@ -321,6 +454,24 @@ function faultLinks(c) {
   if (c.state.fault === 'shortLG') return [['L', 'G']];
   return [];
 }
+
+// ดิมเมอร์: สัดส่วนกำลังที่ส่งให้โหลดปลายทาง (0 = ปิด)
+export function dimFactor(c) {
+  if (c.props.kind === 'fan') return Math.max(0, Math.min(5, Number(c.props.speed) || 0)) / 5;
+  return Math.max(0, Math.min(100, Number(c.props.pct) || 0)) / 100;
+}
+// สวิตช์แสงแดด / ตั้งเวลา: L เข้า, N (เลี้ยงวงจรในตัว), L ออก
+const TIMED_TERMS = [
+  { id: 'L_in', x: -20, y: -40, kind: 'L', label: 'L เข้า' },
+  { id: 'N', x: 20, y: -40, kind: 'N', label: 'N (เลี้ยงวงจรในตัว)' },
+  { id: 'L_out', x: 0, y: 40, kind: 'SW', label: 'L ออก' },
+];
+// หน้าสัมผัสปิดเมื่อ: ถึงเวลาเปิด และวงจรในตัวมีไฟเลี้ยง (L เข้า + N) — solver ตัดสินว่ามีไฟเลี้ยงไหมใน ctx.enabled
+export function timedClosed(c, ctx) {
+  if (ctx?.allOn) return true;
+  return !!ctx?.enabled?.has(c.id) && inWindow(ctx.clock ?? DEFAULT_CLOCK, c.props.on, c.props.off);
+}
+function timedLinks(c, ctx) { return timedClosed(c, ctx) ? [['L_in', 'L_out']] : []; }
 
 // ---------- ผังตู้ Consumer Unit ----------
 export const CU_SLOT_OPTIONS = [4, 6, 8, 10, 12];
@@ -396,8 +547,9 @@ export function defaultState(type) { return JSON.parse(JSON.stringify(DEFS[type]
 // ลำดับในแถบอุปกรณ์ (preset = ค่าเริ่มต้นพิเศษของปุ่มนั้น)
 export const PALETTE = [
   { type: 'meter' }, { type: 'earth_rod' }, { type: 'consumer_unit' },
-  { type: 'junction', label: 'Junction/Wago 3 ช่อง', preset: { ways: 3 } },
-  { type: 'junction', label: 'Junction/Wago 5 ช่อง', preset: { ways: 5 } },
+  { type: 'junction', label: 'Junction/Wago 3 ช่อง', preset: { ways: 3 }, sub: 'จุดต่อสาย' },
+  { type: 'junction', label: 'Junction/Wago 5 ช่อง', preset: { ways: 5 }, sub: 'จุดต่อสาย' },
+  { type: 'jbox', sub: 'จุดต่อสาย', tip: 'กล่องพักสาย แถว L N G แถวละ 4 ขั้ว · ตั้งขั้วที่ต่อหลวมได้ที่ Properties เพื่อดูความร้อนที่จุดต่อ' },
   // sub = หัวข้อย่อยในกลุ่ม, badge = ป้ายเล็กที่มุมปุ่ม, tip = คำอธิบายเมื่อเอาเมาส์ชี้
   { type: 'main_breaker', label: 'เมนเบรกเกอร์ 2P · จ่ายลงบัสบาร์', sub: 'เมนของตู้ (วางช่องเมน)', badge: 'เมน', tip: 'เมนของตู้ วางในช่องเมนซ้ายสุด จ่ายไฟ L ลงบัสบาร์ให้ลูกย่อย' },
   { type: 'rcd_main', label: 'เมนกันดูด RCD/RCBO 2P · จ่ายลงบัสบาร์', sub: 'เมนของตู้ (วางช่องเมน)', badge: 'เมน', tip: 'เมนของตู้ วางในช่องเมนซ้ายสุด หรือในช่องเมนกันดูด (ถ้าตู้เปิดช่องนี้) จ่ายไฟ L ลงบัสบาร์ให้ลูกย่อย' },
@@ -407,11 +559,17 @@ export const PALETTE = [
   { type: 'rcbo', label: 'ลูกย่อย RCBO 1P+N แบบ 2 ขั้ว (เดินสายเอง)', preset: { mount: 'wired' }, sub: 'ลูกย่อย (วางช่องลูกย่อย)' },
   { type: 'spd', sub: 'อุปกรณ์เสริม (วางนอกตู้)' },
   { type: 'voltmeter', sub: 'อุปกรณ์เสริม (วางนอกตู้)' }, { type: 'ammeter', sub: 'อุปกรณ์เสริม (วางนอกตู้)' },
-  { type: 'switch1' }, { type: 'switch2' }, { type: 'socket' }, { type: 'lamp' },
-  { type: 'load', label: 'แอร์', preset: { kind: 'air', W: 1200, PF: 0.9 } },
-  { type: 'load', label: 'เครื่องทำน้ำอุ่น', preset: { kind: 'heater', W: 4500, PF: 1 } },
-  { type: 'load', label: 'ปั๊มน้ำ', preset: { kind: 'pump', W: 750, PF: 0.8 } },
-  { type: 'load', label: 'โหลดทั่วไป', preset: { kind: 'general', W: 1000, PF: 1 } },
+  { type: 'switch1', sub: 'สวิตช์' }, { type: 'switch2', sub: 'สวิตช์' },
+  { type: 'switch4', sub: 'สวิตช์', tip: 'ต่อคั่นกลางระหว่างสวิตช์ 2 ทาง 2 ตัว ใช้เปิด-ปิดไฟจุดเดียวจาก 3 จุดขึ้นไป · คลิกปุ่มกดเพื่อสลับท่าตรง/ไขว้' },
+  { type: 'dimmer', label: 'ดิมเมอร์หลอดไฟ', preset: { kind: 'lamp' }, sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'ต่อแทนสวิตช์ 1 ทาง ปรับความสว่าง 0–100% (คิดแบบง่าย)' },
+  { type: 'dimmer', label: 'ตัวปรับรอบพัดลม', preset: { kind: 'fan' }, sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'ต่อแทนสวิตช์ 1 ทาง ปรับรอบพัดลมระดับ 1–5' },
+  { type: 'photo_sw', sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'เปิดไฟเมื่อมืด ปิดเมื่อสว่าง (ใช้เวลาจากนาฬิกาจำลองบนแถบเครื่องมือ) ต้องต่อ N ด้วย' },
+  { type: 'timer_sw', sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'เปิด-ปิดตามเวลาที่ตั้ง (ใช้เวลาจากนาฬิกาจำลองบนแถบเครื่องมือ) ต้องต่อ N ด้วย' },
+  { type: 'socket', sub: 'เต้ารับและเครื่องใช้' }, { type: 'lamp', sub: 'เต้ารับและเครื่องใช้' }, { type: 'fan', sub: 'เต้ารับและเครื่องใช้' },
+  { type: 'load', label: 'แอร์', preset: { kind: 'air', W: 1200, PF: 0.9 }, sub: 'เต้ารับและเครื่องใช้' },
+  { type: 'load', label: 'เครื่องทำน้ำอุ่น', preset: { kind: 'heater', W: 4500, PF: 1 }, sub: 'เต้ารับและเครื่องใช้' },
+  { type: 'load', label: 'ปั๊มน้ำ', preset: { kind: 'pump', W: 750, PF: 0.8 }, sub: 'เต้ารับและเครื่องใช้' },
+  { type: 'load', label: 'โหลดทั่วไป', preset: { kind: 'general', W: 1000, PF: 1 }, sub: 'เต้ารับและเครื่องใช้' },
 ];
 
 // หมุนพิกัดตามมุม 0/90/180/270

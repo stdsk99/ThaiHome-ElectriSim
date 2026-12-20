@@ -1,7 +1,7 @@
 // main.js — จุดเริ่มโปรแกรม: เชื่อมข้อมูล แกนจำลอง หน้าจอ และปุ่มต่าง ๆ เข้าด้วยกัน
 import { Store, emptyDoc } from './model.js';
-import { DEFS, LOAD_KINDS, termWorld } from './catalog.js';
-import { solve, changedStates, probeVoltage, key, TRUE_EARTH } from './solver.js';
+import { DEFS, LOAD_KINDS, termWorld, docClock, fmtHM, MEGGER_V, INSUL_PASS_MOHM, INSUL_GOOD_MOHM, EARTH_PASS_OHM } from './catalog.js';
+import { solve, changedStates, probeVoltage, insulationTest, key, TRUE_EARTH } from './solver.js';
 import { renderBoard, renderOverlay } from './render.js';
 import { Editor } from './editor.js';
 import { buildPalette, renderProperties } from './panels.js';
@@ -112,7 +112,36 @@ function updateProbe() {
   el.hidden = false;
   const name = (t) => { const c = store.comp(t.c); return c ? `${c.label} · ${termWorld(c, t.t)?.label}` : '?'; };
   let big = '—', sub = '';
-  if (pr.kind === 'clamp') {
+  const ref = (t) => { const c = store.comp(t.c); return c && DEFS[c.type].earth ? TRUE_EARTH : key(t.c, t.t); };
+  const TITLE = { clamp: 'แคลมป์มิเตอร์', volt: 'โวลต์มิเตอร์', insul: `เครื่องวัดฉนวน ${MEGGER_V} V`, earth: 'เครื่องวัดความต้านทานดิน' };
+  if (pr.kind === 'insul') {
+    if (!pr.a) sub = 'สับเบรกเกอร์ของวงจรลงก่อน แล้วคลิกขั้วที่ 1 (LINE)';
+    else if (!pr.b) sub = `LINE: ${name(pr.a)} — คลิกขั้วที่ 2 (EARTH) เช่น บาร์ G หรือขา G`;
+    else {
+      const ka = ref(pr.a), kb = ref(pr.b);
+      const vs = [probeVoltage(sim, ka, TRUE_EARTH), probeVoltage(sim, kb, TRUE_EARTH), probeVoltage(sim, ka, kb)];
+      if (vs.some((v) => v !== null && v > 50)) {
+        big = 'มีไฟ!';
+        sub = `LINE: ${name(pr.a)} · EARTH: ${name(pr.b)} · วงจรยังมีไฟ ห้ามวัดฉนวน — สับเบรกเกอร์ของวงจรนี้ลงก่อน (เครื่องวัดฉนวนจ่าย ${MEGGER_V} V อาจเสียหายและเป็นอันตราย)`;
+      } else {
+        const { R, viaLoad } = insulationTest(store.doc, sim?.states || {}, ka, kb);
+        const M = R / 1e6;
+        big = M > INSUL_GOOD_MOHM ? `>${INSUL_GOOD_MOHM} MΩ` : M >= 1 ? `${M.toFixed(M >= 10 ? 0 : 1)} MΩ` : R >= 1000 ? `${(R / 1000).toFixed(R >= 1e4 ? 0 : 1)} kΩ` : `${R.toFixed(R >= 10 ? 0 : 2)} Ω`;
+        const pass = M >= INSUL_PASS_MOHM;
+        sub = `<b class="${pass ? 'probe-ok' : 'probe-bad'}">${pass ? 'ผ่าน' : 'ไม่ผ่าน'} (เกณฑ์ ≥ ${INSUL_PASS_MOHM} MΩ)</b> · LINE: ${name(pr.a)} · EARTH: ${name(pr.b)}`
+          + (viaLoad && !pass ? ' · ค่าต่ำเพราะยังมีหลอดไฟหรือเครื่องใช้คร่อมอยู่ ให้ปิดสวิตช์ ถอดปลั๊ก หรือปลดโหลดก่อนวัด' : '')
+          + (R === 0 ? ' · สองจุดนี้ต่อถึงกันโดยตรง' : '');
+      }
+    }
+  } else if (pr.kind === 'earth') {
+    const rod = pr.rod && store.comp(pr.rod);
+    if (!rod || !DEFS[rod.type].earth) { sub = pr.rod ? 'จุดนี้ไม่ใช่หลักดิน — คลิกที่หลักดิน' : 'คลิกที่หลักดินเพื่ออ่านค่า'; pr.text = ''; }
+    else {
+      const R = Number(rod.props.R) || 0, pass = R <= EARTH_PASS_OHM;
+      big = `${R.toFixed(R >= 10 ? 0 : 1)} Ω`; pr.text = big;
+      sub = `<b class="${pass ? 'probe-ok' : 'probe-bad'}">${pass ? 'ผ่าน' : 'ไม่ผ่าน'} (เกณฑ์ ≤ ${EARTH_PASS_OHM} Ω)</b> · ${name({ c: rod.id, t: 'E' })}${pass ? '' : ' · ตอกหลักดินเพิ่มหรือใช้หลักดินที่ยาวขึ้น แล้วตั้งค่า R ใหม่ที่ Properties ของหลักดิน'}`;
+    }
+  } else if (pr.kind === 'clamp') {
     const w = pr.wire && store.wire(pr.wire);
     if (!w) { sub = 'คลิกที่สายไฟเพื่อหนีบแคลมป์'; pr.text = ''; }
     else {
@@ -126,14 +155,15 @@ function updateProbe() {
     if (!pr.a) sub = 'คลิกขั้วแรก (สายวัดสีแดง)';
     else if (!pr.b) sub = `แดง: ${name(pr.a)} — คลิกขั้วที่สอง (สายวัดสีดำ)`;
     else {
-      const ref = (t) => { const c = store.comp(t.c); return c && DEFS[c.type].earth ? TRUE_EARTH : key(t.c, t.t); };
       const v = probeVoltage(sim, ref(pr.a), ref(pr.b));
       big = v === null ? 'OL' : `${v.toFixed(1)} V`;
       sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${v === null ? ' · จุดลอย ไม่ได้ต่อกับวงจร' : ''}`;
     }
   }
-  el.innerHTML = `<div class="probe-title">${pr.kind === 'clamp' ? 'แคลมป์มิเตอร์' : 'โวลต์มิเตอร์'}</div>
-    <div class="probe-big">${big}</div><div class="probe-sub">${sub.replace(/</g, '&lt;')}</div>
+  // ข้อความย่อยมาจากชื่ออุปกรณ์ที่ผู้ใช้ตั้งเอง: escape ก่อน แล้วคืนเฉพาะป้ายผ่าน/ไม่ผ่านที่โปรแกรมสร้าง
+  const safe = sub.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/&lt;b class="(probe-ok|probe-bad)">/g, '<b class="$1">').replace(/&lt;\/b>/g, '</b>');
+  el.innerHTML = `<div class="probe-title">${TITLE[pr.kind]}</div>
+    <div class="probe-big">${big}</div><div class="probe-sub">${safe}</div>
     <button class="tb" id="probe-close">ปิด (Esc)</button>`;
   $('#probe-close').onclick = () => editor.cancel();
 }
@@ -150,6 +180,11 @@ function refresh(opts = {}) {
   if (tab === 'ls') renderLoadSchedule($('#ls-view'), store, sim);
   $('#btn-clamp').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'clamp');
   $('#btn-volt').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'volt');
+  $('#btn-insul').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'insul');
+  $('#btn-earth').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'earth');
+  const t = docClock(store.doc);
+  if (document.activeElement !== $('#clock')) $('#clock').value = String(t);
+  $('#clock-txt').textContent = fmtHM(t);
   $('#btn-undo').disabled = !store.undoStack.length;
   $('#btn-redo').disabled = !store.redoStack.length;
   $('#power-state').textContent = sim?.hasSource ? `มีไฟเข้า · ${sim.totalI.toFixed(2)} A` : 'ไม่มีไฟ';
@@ -189,6 +224,11 @@ const actions = {
       store.record();
       c.state = { ...c.state, pos: c.state.pos === 2 ? 1 : 2 };
       refresh();
+    } else if (def.toggle === 'pos4') {
+      store.record();
+      c.state = { ...c.state, pos: c.state.pos === 'cross' ? 'straight' : 'cross' };
+      addLog(`${c.label} สลับเป็นท่า${c.state.pos === 'cross' ? 'ไขว้' : 'ตรง'}`);
+      refresh();
     } else if (c.type === 'meter' && c.state.blown) {
       actions.setState(c, { blown: false });
     }
@@ -206,7 +246,7 @@ const actions = {
     store.selection = null;
     refresh();
   },
-  setWireProp(w, k, v) { store.record(); w.props[k] = v; refresh(); },
+  setWireProp(w, k, v) { store.record(); if (v === null) delete w.props[k]; else w.props[k] = v; refresh(); },
   heatOf: (id) => ui.heat[id] || 0,
 };
 
@@ -255,6 +295,10 @@ $('#file-import').addEventListener('change', async (e) => {
 });
 $('#btn-clamp').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'clamp' ? editor.cancel() : editor.startProbe('clamp')));
 $('#btn-volt').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'volt' ? editor.cancel() : editor.startProbe('volt')));
+$('#btn-insul').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'insul' ? editor.cancel() : editor.startProbe('insul')));
+$('#btn-earth').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'earth' ? editor.cancel() : editor.startProbe('earth')));
+// นาฬิกาจำลอง (ใช้กับสวิตช์แสงแดด/ตั้งเวลา) บันทึกไปกับไฟล์งาน
+$('#clock').addEventListener('input', (e) => { store.doc.clock = Number(e.target.value); refresh(); });
 $('#btn-undo').addEventListener('click', () => editor.hooks.undo());
 $('#btn-redo').addEventListener('click', () => editor.hooks.redo());
 $('#btn-fit').addEventListener('click', () => { fitView(); refresh({ solve: false }); });

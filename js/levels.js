@@ -1,10 +1,10 @@
-// levels.js — โหมดฝึกหัด 6 โหมด: Sandbox + ด่าน 1–5
+// levels.js — โหมดฝึกหัด 9 โหมด: Sandbox + ด่าน 1–8
 // ทุกด่าน "ตรวจผ่านจากพฤติกรรมไฟฟ้า" ไม่บังคับตำแหน่งวาง:
 // โปรแกรมลองสับสวิตช์/เบรกเกอร์ จำลองไฟรั่ว/ลัดวงจรบนสำเนาของแบบงาน แล้วดูผลจากแกนจำลอง (solver.js)
 // ไฟล์นี้ไม่ใช้ window/document จึงรัน Unit Test ใน Node.js ได้
 import { emptyDoc } from './model.js';
-import { DEFS, CU, termWorld, cuWidth, cuHeight, cuBarCount } from './catalog.js';
-import { solve, circuitsOf, isConnected, probeVoltage, key, TRUE_EARTH } from './solver.js';
+import { DEFS, CU, termWorld, cuWidth, cuHeight, cuBarCount, INSUL_PASS_MOHM } from './catalog.js';
+import { solve, circuitsOf, isConnected, probeVoltage, insulationTest, key, TRUE_EARTH } from './solver.js';
 
 export const MODES = [
   { id: 'sandbox', name: 'Sandbox อิสระ', ready: true },
@@ -51,6 +51,33 @@ export const MODES = [
       'ตู้บ้าน 2 ชั้น 11 วงจรนี้มีจุดผิด 5 จุด หาให้เจอแล้วซ่อม',
       'ใช้โวลต์มิเตอร์ (V) แคลมป์มิเตอร์ (C) และคำเตือนในแผงด้านขวาช่วยไล่เช็ก',
       'เมื่อซ่อมครบ กด "ตรวจคำตอบ" ทุกข้อต้องผ่าน',
+    ],
+  },
+  {
+    id: 'lv6', name: 'ด่าน 6: ไฟโถงบันได 3 จุด (2 ทาง + 4 ทาง + 2 ทาง)', ready: true,
+    brief: [
+      'ระบบเมนต่อไว้ให้แล้ว ลูกย่อย MCB 10A แบบเสียบรับไฟ L จากบัสบาร์แล้ว',
+      'ต่อหลอด H1 ให้เปิด-ปิดได้จาก 3 จุด: S2A (ชั้นล่าง) S4 (ชานพัก สวิตช์ 4 ทาง) และ S2B (ชั้นบน)',
+      'แนวทาง: L จาก MCB เข้า COM ของ S2A · T1 และ T2 ของ S2A ไป A1 และ A2 ของ S4 · B1 และ B2 ของ S4 ไป T1 และ T2 ของ S2B · COM ของ S2B ไปขั้ว L ของหลอด · N จากบาร์ N ไปหลอด',
+      'สวิตช์ต้องตัดสาย L (ใช้สายเทา/ดำเป็นสาย Traveler) และโยกสวิตช์ตัวไหนก็ได้ ไฟต้องเปลี่ยนสถานะ',
+    ],
+  },
+  {
+    id: 'lv7', name: 'ด่าน 7: กล่องพักสาย หาจุดต่อหลวม + วัดฉนวนก่อนจ่ายไฟ', ready: true,
+    brief: [
+      'วงจรเต้ารับนี้เดินสายผ่านกล่องพักสาย JB1 ไว้แล้ว MCB สับลงอยู่ มีสาย L เส้นหนึ่งฉนวนเสื่อม และมีจุดต่อหลวม 1 จุดในกล่องพักสาย',
+      'ก่อนจ่ายไฟ: ใช้เครื่องวัดฉนวน (I) วัดระหว่างขั้ว L ออกของ MCB กับบาร์ G ถ้าต่ำกว่า 1 MΩ ให้ไล่หาสายที่ฉนวนเสื่อม แล้วเปลี่ยนสาย (ตั้งฉนวนเป็น "ปกติ")',
+      'จ่ายไฟ: สับ MCB ขึ้น ตั้งเครื่องที่เสียบ P1 และ P2 เป็น 1500 W สังเกตกล่องพักสายและคำเตือน หาจุดต่อที่ร้อน แล้วขันให้แน่น (ตั้ง "ขั้วที่ต่อหลวม" เป็นไม่มี)',
+      'เต้ารับทั้งสองต้องทำงานพร้อมกันได้ แรงดันตกไม่เกิน 5% และต่อสายดินครบ',
+    ],
+  },
+  {
+    id: 'lv8', name: 'ด่าน 8: พัดลมเพดาน + ตัวปรับรอบ และไฟหน้าบ้านใช้สวิตช์แสงแดด', ready: true,
+    brief: [
+      'ระบบเมนต่อไว้ให้แล้ว มีลูกย่อยแบบเสียบ 2 ตัว: วงจรพัดลมเพดาน และวงจรไฟหน้าบ้าน',
+      'ต่อพัดลมเพดาน F1 ผ่านตัวปรับรอบ DM1 (DM1 ตั้งชนิดไว้ผิด ให้เลือกชนิดให้ถูกที่ Properties) และต่อสายดินที่พัดลม',
+      'ต่อไฟหน้าบ้าน H1 ผ่านสวิตช์แสงแดด PS1 (ต้องต่อขั้ว N ของ PS1 ด้วย ไม่งั้นจะไม่ทำงาน)',
+      'ทดลองเลื่อนนาฬิกาบนแถบเครื่องมือ: กลางวันไฟหน้าบ้านดับ กลางคืนไฟติด · อุปกรณ์ควบคุมทุกตัวต้องตัดสาย L',
     ],
   },
 ];
@@ -149,6 +176,48 @@ const SETUPS = {
     b.add('load', cu.x + 480, y0, { kind: 'air', W: 1200, PF: 0.9 }, { label: 'AC1' });
   },
   lv5(store) { buildHouse(store); },
+  lv6(store) {
+    const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
+    const cb = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'ไฟโถงบันได' }); b.seat(cb, cu, 2);
+    const y0 = cu.y + cuHeight(4) + 200;
+    b.add('switch2', cu.x + 120, y0, {}, { label: 'S2A' });
+    b.add('switch4', cu.x + 360, y0, {}, { label: 'S4' });
+    b.add('switch2', cu.x + 600, y0, {}, { label: 'S2B' });
+    b.add('lamp', cu.x + 360, y0 + 220, { watt: 18 }, { label: 'H1' });
+  },
+  lv7(store) {
+    const { b, cu, W } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
+    const cb = b.add('mcb', 0, 1200, { mount: 'bus', rating: 16, curve: 'C', circuit: 'เต้ารับห้องนั่งเล่น' }, { state: { on: false } }); b.seat(cb, cu, 2);
+    const y0 = cu.y + cuHeight(4) + 240;
+    const jb = b.add('jbox', cu.x + 260, y0, { loose: 'L3', looseLevel: 'heavy' }, { label: 'JB1' });
+    const p1 = b.add('socket', cu.x + 120, y0 + 300, { plugW: 0 }, { label: 'P1' });
+    const p2 = b.add('socket', cu.x + 420, y0 + 300, { plugW: 0 }, { label: 'P2' });
+    const run = { size: 2.5, length: 15 }, br = { size: 2.5, length: 8 };
+    const lane = cu.y + cuHeight(4) + 60;
+    // สายเข้ากล่อง: L จาก MCB, N จากบาร์ N, G จากบาร์ G (อ้อมขวาตู้)
+    laneWire(b, cb, 'L_out', jb, 'L1', lane, { type: 'L', ...run });
+    const nP = b.T(cu, 'N3'), n1 = b.T(jb, 'N1');
+    b.wire(cu, 'N3', jb, 'N1', { type: 'N', ...run }, [[cu.x + 10, nP.y], [cu.x + 10, lane + 20], [n1.x, lane + 20]]);
+    const gP = b.T(cu, 'G5'), g1 = b.T(jb, 'G1');
+    b.wire(cu, 'G5', jb, 'G1', { type: 'G', ...run }, [[gP.x, cu.y - 20], [cu.x + W + 40, cu.y - 20], [cu.x + W + 40, lane + 40], [g1.x, lane + 40]]);
+    // สายออกจากกล่องไปเต้ารับ (สาย L ไป P1 ฉนวนเสื่อม — ใช้ตั้งโจทย์)
+    for (const [p, i, dy] of [[p1, 2, 60], [p2, 3, 140]]) {
+      const ly = y0 + dy;
+      laneWire(b, jb, 'L' + i, p, 'L', ly, { type: 'L', ...br, ...(i === 2 ? { insul: 0.05 } : {}) });
+      laneWire(b, jb, 'N' + i, p, 'N', ly + 20, { type: 'N', ...br });
+      laneWire(b, jb, 'G' + i, p, 'G', ly + 40, { type: 'G', ...br });
+    }
+  },
+  lv8(store) {
+    const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
+    const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'พัดลมเพดาน' }); b.seat(c1, cu, 2);
+    const c2 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'ไฟหน้าบ้าน' }); b.seat(c2, cu, 3);
+    const y0 = cu.y + cuHeight(4) + 200;
+    b.add('dimmer', cu.x + 100, y0, { kind: 'lamp', pct: 100 }, { label: 'DM1' });
+    b.add('fan', cu.x + 100, y0 + 240, { W: 70, PF: 0.9 }, { label: 'F1' });
+    b.add('photo_sw', cu.x + 440, y0, {}, { label: 'PS1' });
+    b.add('lamp', cu.x + 440, y0 + 220, { watt: 18 }, { label: 'H1' });
+  },
 };
 
 // ---------- ด่าน 5: บ้าน 2 ชั้น 11 วงจร (มีจุดผิดฝังไว้ 5 จุด) ----------
@@ -221,7 +290,7 @@ function buildHouse(store) {
 }
 
 // ---------- ตรวจคำตอบ ----------
-const clone = (doc) => JSON.parse(JSON.stringify({ comps: doc.comps, wires: doc.wires }));
+const clone = (doc) => JSON.parse(JSON.stringify({ comps: doc.comps, wires: doc.wires, clock: doc.clock }));
 function variant(doc, patch) { // patch: { compId: { state, props } }
   const d = clone(doc);
   for (const [id, p] of Object.entries(patch)) {
@@ -242,7 +311,7 @@ function merge(...ps) {
   return o;
 }
 // จำลองในสภาพเบรกเกอร์สับขึ้นทุกตัว ไม่มีความผิดปกติจำลอง แล้วใส่การทดลอง (patch)
-const runOK = (doc, patch = {}, opts = {}) => { const d = variant(doc, merge(protOn(doc), noFaults(doc), meterOK(doc), patch)); return { d, r: solve(d, opts) }; };
+const runOK = (doc, patch = {}, opts = {}) => { const d = variant(doc, merge(protOn(doc), noFaults(doc), meterOK(doc), patch)); if (opts.clock !== undefined) d.clock = opts.clock; return { d, r: solve(d, opts) }; };
 const touchV = (r, c, t) => { const v = probeVoltage(r, key(c.id, t), TRUE_EARTH); return v === null ? 0 : v; };
 const item = (text, ok, hint = '') => ({ text, ok: !!ok, hint: ok ? '' : hint });
 
@@ -359,6 +428,79 @@ const CHECKS = {
       item('เต้ารับและเครื่องใช้ทุกตัวต่อสายดิน', !rn.warnings.some((w) => w.includes('ยังไม่ได้ต่อสายดิน'))),
       item('ทดสอบไฟรั่วที่เครื่องทำน้ำอุ่นทุกเครื่อง → เครื่องตัดไฟรั่วตัด', heaters.length > 0 && leakOK),
       item('เปิดสวิตช์ทุกตัว โหลดทุกตัวทำงาน', loads.length > 0 && loads.every((c) => rAll.comps[c.id]?.on)),
+    ];
+  },
+  lv6(doc) {
+    const sa = byLabel(doc, 'S2A'), s4 = byLabel(doc, 'S4'), sb = byLabel(doc, 'S2B'), h = byLabel(doc, 'H1');
+    const cb = ofType(doc, 'mcb')[0];
+    if (!sa || !s4 || !sb || !h || !cb) return [item('ต้องมี S2A, S4, S2B, H1 และ MCB บนกระดาน (อย่าเปลี่ยนชื่อ)', false)];
+    // ลองทุกท่าของสวิตช์ 3 ตัว (2 × 2 × 2 = 8 แบบ)
+    const P4 = ['straight', 'cross'];
+    const st = (a, m, z) => ({ [sa.id]: { state: { pos: a } }, [s4.id]: { state: { pos: P4[m] } }, [sb.id]: { state: { pos: z } } });
+    const R = {};
+    for (const a of [1, 2]) for (const m of [0, 1]) for (const z of [1, 2]) R[`${a}${m}${z}`] = runOK(doc, st(a, m, z)).r;
+    const on = (k) => !!R[k].comps[h.id]?.on;
+    const flips = Object.keys(R).every((k) => {
+      const [a, m, z] = k.split('').map(Number);
+      return on(k) !== on(`${3 - a}${m}${z}`) && on(k) !== on(`${a}${1 - m}${z}`) && on(k) !== on(`${a}${m}${3 - z}`);
+    });
+    const onKey = Object.keys(R).find(on), offKey = Object.keys(R).find((k) => !on(k));
+    const cutL = !!offKey && touchV(R[offKey], h, 'L') < 50 && touchV(R[offKey], h, 'N') < 50;
+    const viaCb = !!onKey && (() => { const [a, m, z] = onKey.split('').map(Number); return !runOK(doc, merge(st(a, m, z), { [cb.id]: { state: { on: false } } })).r.comps[h.id]?.on; })();
+    const anyEvent = Object.values(R).some((x) => x.events.length);
+    return [
+      item('หลอด H1 ติดได้', !!onKey && !anyEvent, 'ต่อ L จาก MCB ผ่านสวิตช์ทั้ง 3 ตัวไปหลอด และต่อ N จากบาร์ N'),
+      item('โยกสวิตช์ตัวไหนก็ได้ (S2A, S4, S2B) ไฟเปลี่ยนสถานะทุกครั้ง (ทดลองครบ 8 แบบ)', !!onKey && flips, 'Traveler ต้องผ่านสวิตช์ 4 ทาง: T1/T2 ของ S2A → A1/A2 ของ S4 · B1/B2 ของ S4 → T1/T2 ของ S2B'),
+      item('สวิตช์ตัดสาย L: ปิดไฟแล้วขั้วหลอดไม่มีไฟค้าง', !!onKey && cutL, 'ให้สวิตช์อยู่บนสาย L (สายจาก MCB) ไม่ใช่สาย N'),
+      item('หลอดรับไฟผ่านลูกย่อย MCB (สับ MCB ลงแล้วหลอดดับ)', viaCb),
+      item('วงจรไฟโถงบันไดผ่าน Ib ≤ In ≤ Iz', !!onKey && R[onKey].comps[cb.id]?.check?.ok === true, 'สาย 1.5 mm² (Iz ≈ 15 A) ใช้กับ MCB 10 A ได้'),
+      item('ไม่มีลัดวงจรไม่ว่าจะโยกสวิตช์อย่างไร', !!onKey && !anyEvent),
+    ];
+  },
+  lv7(doc) {
+    const cb = ofType(doc, 'mcb')[0], cu = ofType(doc, 'consumer_unit')[0], jbs = ofType(doc, 'jbox');
+    const p1 = byLabel(doc, 'P1'), p2 = byLabel(doc, 'P2');
+    if (!cb || !cu || !p1 || !p2) return [item('ต้องมี MCB ตู้ P1 และ P2 บนกระดาน (อย่าเปลี่ยนชื่อ)', false)];
+    // วัดฉนวนแบบช่างไฟ: สับ MCB ลง ถอดปลั๊กเครื่องใช้ แล้ววัดระหว่าง L ออกของ MCB กับบาร์ G
+    const dead = runOK(doc, { [cb.id]: { state: { on: false } }, [p1.id]: { props: { plugW: 0 } }, [p2.id]: { props: { plugW: 0 } } });
+    const ins = insulationTest(dead.d, dead.r.states, key(cb.id, 'L_out'), key(cu.id, 'G1'));
+    const { r } = runOK(doc, { [p1.id]: { props: { plugW: 1500 } }, [p2.id]: { props: { plugW: 1500 } } });
+    const both = r.comps[p1.id]?.on && r.comps[p2.id]?.on;
+    const cool = jbs.every((j) => !r.comps[j.id]?.joint?.heat && (r.comps[j.id]?.joint?.P || 0) < 1);
+    const vd = both && r.comps[p1.id].vdrop <= 5 && r.comps[p2.id].vdrop <= 5;
+    const earthed = [p1, p2].every((p) => isConnected(doc, key(p.id, 'G'), key(cu.id, 'G1')));
+    return [
+      item(`วัดฉนวนสาย L ของวงจร (MCB สับลง ไม่มีโหลด) ได้ไม่น้อยกว่า ${INSUL_PASS_MOHM} MΩ`, ins.R >= INSUL_PASS_MOHM * 1e6, 'ใช้เครื่องวัดฉนวน (I) วัดทีละช่วง หาสายที่ฉนวนเสื่อม แล้วเปลี่ยนสาย (ตั้งฉนวนเป็น "ปกติ")'),
+      item('เสียบเครื่อง 1500 W ที่ P1 และ P2 พร้อมกัน: จุดต่อในกล่องพักสายไม่ร้อน', both && cool, 'จุดต่อที่หลวมจะร้อน (กล่องเปลี่ยนสี) ขันให้แน่นโดยตั้ง "ขั้วที่ต่อหลวม" เป็นไม่มี'),
+      item('P1 และ P2 ทำงานพร้อมกัน แรงดันตกไม่เกิน 5%', vd, 'ถ้าจุดต่อหลุด เต้ารับที่อยู่ถัดไปจะไม่มีไฟ'),
+      item('ขา G ของเต้ารับทั้งสองต่อลงบาร์ G', earthed),
+      item('ไม่มีเบรกเกอร์ทริป และวงจรผ่าน Ib ≤ In ≤ Iz', both && !r.events.length && r.comps[cb.id]?.check?.ok === true, 'สาย 2.5 mm² (Iz ≈ 21 A) ใช้กับ MCB 16 A ได้'),
+    ];
+  },
+  lv8(doc) {
+    const dm = ofType(doc, 'dimmer')[0], f = ofType(doc, 'fan')[0], ps = ofType(doc, 'photo_sw')[0], h = ofType(doc, 'lamp')[0];
+    const cu = ofType(doc, 'consumer_unit')[0];
+    if (!dm || !f || !ps || !h || !cu) return [item('ต้องมีตัวปรับรอบ พัดลมเพดาน สวิตช์แสงแดด หลอดไฟ และตู้บนกระดาน', false)];
+    const sp = (v) => runOK(doc, { [dm.id]: { props: { speed: v } } }).r;
+    const r5 = sp(5), r1 = sp(1), r0 = sp(0);
+    const P = (r) => (r.comps[f.id]?.on ? r.comps[f.id].P || 0 : 0);
+    const speedOK = P(r5) > 50 && P(r1) > 0 && P(r1) < P(r5) * 0.5 && !r0.comps[f.id]?.on;
+    const kindOK = dm.props.kind === 'fan' && !r5.warnings.some((w) => w.startsWith(dm.label + ':'));
+    const fanCutL = speedOK && touchV(r0, f, 'L') < 50 && touchV(r0, f, 'N') < 50;
+    const night = runOK(doc, {}, { clock: 20 * 60 }).r, day = runOK(doc, {}, { clock: 12 * 60 }).r;
+    const photoOK = !!night.comps[h.id]?.on && !day.comps[h.id]?.on;
+    const lampCutL = photoOK && touchV(day, h, 'L') < 50 && touchV(day, h, 'N') < 50;
+    const feeders = [...feederOf(doc, f.id), ...feederOf(doc, h.id)];
+    const sep = feederOf(doc, f.id).length > 0 && feederOf(doc, h.id).length > 0 && !feederOf(doc, f.id).some((x) => feederOf(doc, h.id).includes(x));
+    const checks = feeders.filter((x) => DEFS[x.type].protect({ ...x, state: x.state }).oc).every((x) => night.comps[x.id]?.check?.ok === true);
+    return [
+      item('ตัวปรับรอบใช้ได้: ระดับ 5 แรงสุด ระดับ 1 ช้าลง ปิดแล้วพัดลมหยุด', speedOK, 'ต่อ L จาก MCB เข้า L เข้าของ DM1 แล้ว L ออกไปขั้ว L ของพัดลม และเลือกชนิดเป็น "ตัวปรับรอบพัดลม"'),
+      item('ใช้อุปกรณ์ถูกชนิด (ตัวปรับรอบพัดลม ไม่ใช่ดิมเมอร์หลอดไฟ)', kindOK, 'เลือกชนิดของ DM1 ที่แผง Properties'),
+      item('ตัวปรับรอบตัดสาย L: ปิดแล้วขั้วพัดลมไม่มีไฟค้าง', fanCutL),
+      item('พัดลมต่อสายดิน (โครงโลหะ)', isConnected(doc, key(f.id, 'G'), key(cu.id, 'G1')), 'เดินสายเขียว-เหลืองจากบาร์ G ไปขา G ของพัดลม'),
+      item('ไฟหน้าบ้าน: 20:00 ติด และ 12:00 ดับ (สวิตช์แสงแดดทำงาน)', photoOK, 'PS1 ต้องได้ L เข้าจาก MCB และ N จากบาร์ N · L ออกไปหลอด'),
+      item('สวิตช์แสงแดดตัดสาย L: กลางวันขั้วหลอดไม่มีไฟค้าง', lampCutL),
+      item('พัดลมและไฟหน้าบ้านแยกคนละวงจร ผ่าน Ib ≤ In ≤ Iz และไม่มีเบรกเกอร์ทริป', sep && checks && !night.events.length && !r5.events.length),
     ];
   },
 };

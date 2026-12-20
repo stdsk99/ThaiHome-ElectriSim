@@ -4,6 +4,7 @@
 //          คลิกก้านเบรกเกอร์/ปุ่มกดสวิตช์ = สับ (ตัวที่ทริป = รีเซ็ต), ดับเบิลคลิกอุปกรณ์ = สับ/เปิด-ปิด
 // เลื่อนกระดาน: ลากพื้นที่ว่าง, Space+ลาก, ปุ่มกลางเมาส์, ปุ่มลูกศร (Shift = ก้าวใหญ่), Shift+ลูกกลิ้ง = ซ้าย-ขวา
 // ซูม: ลูกกลิ้ง (ตรงจุดที่เมาส์ชี้)
+// เครื่องมือวัด: C แคลมป์, V โวลต์มิเตอร์, I เครื่องวัดฉนวน (Megger), E เครื่องวัดดิน
 import { DEFS, GRID, termWorld, suggestWireType, isPlugOn, BUS_MAINS } from './catalog.js';
 import { snap } from './model.js';
 
@@ -14,7 +15,7 @@ export class Editor {
     this.mouse = [0, 0];
     this.draft = null; this.place = null; this.drag = null; this.pan = null;
     this.space = false; this.hoverTerm = null;
-    this.probe = null; // เครื่องมือวัด { kind: 'clamp' | 'volt', wire, at, a, b }
+    this.probe = null; // เครื่องมือวัด { kind: 'clamp' | 'volt' | 'insul' | 'earth', wire, at, a, b, rod }
     this.bind();
   }
 
@@ -73,9 +74,12 @@ export class Editor {
     this.mode = 'probe';
     this.probe = { kind };
     this.svg.classList.add('probing');
-    this.hooks.status(kind === 'clamp'
-      ? 'แคลมป์มิเตอร์: คลิกที่สายไฟเพื่ออ่านกระแส · Esc = เลิกวัด'
-      : 'โวลต์มิเตอร์: คลิกขั้วแรก (สายวัดสีแดง) แล้วคลิกขั้วที่สอง (สายวัดสีดำ) · หลักดินใช้เป็นจุดอ้างอิงดินได้ · Esc = เลิกวัด');
+    this.hooks.status({
+      clamp: 'แคลมป์มิเตอร์: คลิกที่สายไฟเพื่ออ่านกระแส · Esc = เลิกวัด',
+      volt: 'โวลต์มิเตอร์: คลิกขั้วแรก (สายวัดสีแดง) แล้วคลิกขั้วที่สอง (สายวัดสีดำ) · หลักดินใช้เป็นจุดอ้างอิงดินได้ · Esc = เลิกวัด',
+      insul: 'เครื่องวัดฉนวน 500 V: สับเบรกเกอร์ลงก่อน แล้วคลิกขั้วที่ 1 (LINE) และขั้วที่ 2 (EARTH) · Esc = เลิกวัด',
+      earth: 'เครื่องวัดดิน: คลิกที่หลักดินเพื่ออ่านค่าความต้านทานดิน · Esc = เลิกวัด',
+    }[kind]);
     this.hooks.changed({ solve: false, save: false });
   }
   cancel() {
@@ -123,8 +127,10 @@ export class Editor {
       const pr = this.probe;
       const wireEl = e.target.closest('[data-wire]');
       if (pr.kind === 'clamp' && wireEl) { pr.wire = wireEl.dataset.wire; pr.at = [...this.mouse]; }
-      else if (pr.kind === 'volt' && term) {
+      else if ((pr.kind === 'volt' || pr.kind === 'insul') && term) {
         if (!pr.a || pr.b) { pr.a = term; pr.b = null; } else pr.b = term;
+      } else if (pr.kind === 'earth' && (term || e.target.closest('[data-comp]'))) {
+        pr.rod = term ? term.c : e.target.closest('[data-comp]').dataset.comp;
       } else if (!term && !wireEl && !e.target.closest('[data-comp]')) { this.startPan(e, true); return; }
       this.hooks.changed({ solve: false, save: false });
       return;
@@ -278,6 +284,8 @@ export class Editor {
     if (e.key === 'Delete') { this.hooks.deleteSelection(); return; }
     if (!ctrl && (e.key === 'c' || e.key === 'C')) { if (this.mode === 'probe' && this.probe.kind === 'clamp') this.cancel(); else this.startProbe('clamp'); return; }
     if (!ctrl && (e.key === 'v' || e.key === 'V')) { if (this.mode === 'probe' && this.probe.kind === 'volt') this.cancel(); else this.startProbe('volt'); return; }
+    if (!ctrl && (e.key === 'i' || e.key === 'I')) { if (this.mode === 'probe' && this.probe.kind === 'insul') this.cancel(); else this.startProbe('insul'); return; }
+    if (!ctrl && (e.key === 'e' || e.key === 'E')) { if (this.mode === 'probe' && this.probe.kind === 'earth') this.cancel(); else this.startProbe('earth'); return; }
     if (e.key === 'r' || e.key === 'R') {
       if (this.mode === 'place') { this.place.rot = (this.place.rot + 90) % 360; this.hooks.overlay(); return; }
       if (st.selection?.kind === 'comp') this.hooks.rotate(st.comp(st.selection.id));

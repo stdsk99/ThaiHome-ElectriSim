@@ -320,3 +320,47 @@ table.ls td.num { text-align: right; } table.ls .muted { color: #7a8794; }
 .gen.run .gen-sym { stroke: #16a34a; }
 .gen.run .gen-body { stroke: #22a05a; }
 .pal-ico .ac-wind, .pal-ico .wh-water, .pal-ico .wh-steam, .pal-ico .pump-imp, .pal-ico .pump-water { animation: none; }
+
+/* ---------- อุปกรณ์ชุดใหม่ (สวิตช์ 4 ทาง กล่องพักสาย ดิมเมอร์ พัดลมเพดาน สวิตช์แสงแดด/ตั้งเวลา) ---------- */
+#board .sw4-txt { font-size: 8px; fill: #5b6470; }
+.dim-knob { fill: #e9edf1; stroke: #8a939c; stroke-width: 1.2; }
+.dim-mark { stroke: #5b6470; stroke-width: 2; stroke-linecap: round; }
+.dim-sun { fill: #d1d5db; } .wdim.on .dim-sun { fill: #fbbf24; }
+.dim-fan { fill: #c3cad2; } .wdim.on .dim-fan { fill: #60a5fa; }
+.wdim.on .dim-knob { stroke: #1f9d55; }
+#board .dim-txt { font-size: 8px; }
+.ts-box { fill: #f7f8fa; }
+.ps-dome { fill: #e5e7eb; stroke: #9aa5b1; } .ps-eye { fill: #6b7280; }
+.wtimed.on .ps-eye { fill: #f59e0b; }
+.ts-dial { fill: #ffffff; stroke: #9aa5b1; } .ts-hand { stroke: #34495e; stroke-width: 1.8; stroke-linecap: round; }
+.wtimed.on .ts-dial { stroke: #1f9d55; }
+#board .ts-state { font-size: 9px; fill: #8795a5; } #board .wtimed.on .ts-state { fill: #13693a; }
+#board .wtimed.nopower .ts-state { fill: #d35400; }
+#board .ts-time { font-size: 7px; fill: #5b6470; }
+.jb-body { fill: #fbf6ea; stroke: #b08a4a; }
+.jb-row { stroke-width: 1; }
+.jb-L { fill: #f3e3d6; stroke: #8b4513; } .jb-N { fill: #dbe8fb; stroke: #1e6fd9; } .jb-G { fill: #dff3e3; stroke: #1f9d3a; }
+.jb-loose { fill: none; stroke: #f59e0b; stroke-width: 2; stroke-dasharray: 3 2; }
+.jb-loose.warm { stroke: #ea580c; stroke-width: 3; }
+.jb-loose.hot { stroke: #dc2626; stroke-width: 3.5; animation: blink .5s step-end infinite; }
+.jbox.warm .jb-body { fill: #fde7c8; stroke: #ea580c; }
+.jbox.hot .jb-body { fill: #fecaca; stroke: #dc2626; stroke-width: 2.5; }
+.jb-halo { fill: rgba(239, 68, 68, .25); filter: url(#glow); }
+.jb-smoke { fill: none; stroke: #9ca3af; stroke-width: 3; stroke-linecap: round; opacity: .8; animation: blink 1.2s ease-in-out infinite; }
+.fan-rod { fill: #9aa5b1; } .fan-cap { fill: #7b8794; }
+.fan-blade { fill: #c9a679; stroke: #8b6b3f; stroke-width: 1.2; }
+.fan-motor { fill: #e8ebee; stroke: #7b8794; stroke-width: 1.4; }
+.fan-light { fill: #f3f4f6; stroke: #9aa5b1; stroke-width: 1; }
+.cfan.run .fan-rotor { animation: spin .25s linear infinite; transform-box: fill-box; transform-origin: center; }
+.cfan.run .fan-motor { stroke: #1f9d55; }
+.pal-ico .fan-rotor { animation: none; }
+.t-switch4 { background: #95a5a6; } .t-jbox { background: #b08a4a; } .t-dimmer { background: #f1c40f; }
+.t-photo_sw, .t-timer_sw { background: #16a085; } .t-fan { background: #c9a679; }
+.clock-box { display: inline-flex; align-items: center; gap: 6px; color: #d7dee6; font-size: 12px; }
+.clock-box input[type=range] { width: 110px; }
+.clock-box b { min-width: 40px; font-variant-numeric: tabular-nums; }
+.probe-ok { color: #4ade80; } .probe-bad { color: #f87171; }
+.probe-dot.megger { fill: rgba(250, 204, 21, .35); stroke: #ca8a04; }
+.probe-dot.earth { fill: rgba(34, 197, 94, .3); stroke: #15803d; }
+.fan-span { fill: none; stroke: none; }
+.jb-screw { fill: #c7ccd2; stroke: #8a939c; stroke-width: .6; }

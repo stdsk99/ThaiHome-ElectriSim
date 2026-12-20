@@ -1,5 +1,5 @@
 // panels.js — แถบอุปกรณ์ (Palette) ด้านซ้าย และแผง Properties ด้านขวา
-import { DEFS, PALETTE, WIRE_TYPES, WIRE_SIZES, WIRE_IZ, IZ_NOTE, LOAD_KINDS, termWorld } from './catalog.js';
+import { DEFS, PALETTE, WIRE_TYPES, WIRE_SIZES, WIRE_IZ, IZ_NOTE, LOAD_KINDS, termWorld, TEST_NOTE, DIMMER_NOTE, JOINT_R } from './catalog.js';
 import { paletteIcon } from './render.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -45,6 +45,7 @@ function field(label, inner) { return `<label class="fld"><span>${esc(label)}</s
 
 function inputFor(k, spec, value) {
   if (spec.type === 'text') return `<input data-prop="${k}" type="text" maxlength="24" value="${esc(value)}" placeholder="เช่น แสงสว่าง ชั้น 1">`;
+  if (spec.type === 'time') return `<input data-prop="${k}" type="time" step="600" value="${esc(value)}">`;
   if (spec.type === 'select') {
     return `<select data-prop="${k}">${spec.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
   }
@@ -58,10 +59,14 @@ function compPanel(el, store, c, sim, act) {
   let status = '';
   if (def.toggle === 'onoff') status = s.tripped ? `<span class="badge warn">ทริป (${TRIP_TXT[s.tripped] || s.tripped})</span>` : s.on ? '<span class="badge ok">ON</span>' : '<span class="badge off">OFF</span>';
   if (def.toggle === 'pos2') status = `<span class="badge">ตำแหน่ง ${s.pos}</span>`;
+  if (def.toggle === 'pos4') status = `<span class="badge">ท่า${s.pos === 'cross' ? 'ไขว้' : 'ตรง'}</span>`;
+  if (def.timed) status = info.closed ? '<span class="badge ok">ON (หน้าสัมผัสต่อ)</span>' : info.enabled === false && sim?.hasSource ? '<span class="badge warn">ไม่มีไฟเลี้ยง</span>' : '<span class="badge off">OFF</span>';
+  if (def.dimmer) status = info.factor > 0 ? `<span class="badge ok">${Math.round(info.factor * 100)}%</span>` : '<span class="badge off">ปิด</span>';
+  if (c.type === 'jbox') { const j = info.joint; status = j?.heat === 'hot' ? '<span class="badge warn">จุดต่อร้อนอันตราย</span>' : j?.heat === 'warm' ? '<span class="badge warn">จุดต่อเริ่มร้อน</span>' : ''; }
   if (c.type === 'meter') status = s.blown ? '<span class="badge warn">ฟิวส์การไฟฟ้าขาด</span>' : sim?.hasSource ? '<span class="badge ok">จ่ายไฟ</span>' : '';
   if (def.loads({ ...c, state: s }).length || def.faults) status += info.on ? ` <span class="badge ok">ทำงาน ${fmtA(info.I)} A</span>` : ' <span class="badge off">ไม่ได้รับไฟ</span>';
 
-  const propsHtml = Object.entries(def.props).map(([k, spec]) => field(spec.label, inputFor(k, spec, c.props[k]))).join('');
+  const propsHtml = Object.entries(def.props).filter(([, spec]) => !spec.show || spec.show(c.props)).map(([k, spec]) => field(spec.label, inputFor(k, spec, c.props[k]))).join('');
   const din = def.din ? `<div class="note">อุปกรณ์ราง DIN ขนาด ${def.din} โมดูล${c.parent ? ` · อยู่ในตู้ ${esc(store.comp(c.parent)?.label)} ช่อง ${c.slot + 1}–${c.slot + def.din}` : ' · ลากไปวางบนแถบรางในตู้เพื่อติดตั้ง'}</div>` : '';
   const bus = info.bus;
   const busRow = bus ? `<div class="kv"><span>บัสบาร์ L</span><b>${bus.fed ? (bus.live ? 'มีไฟ' : 'ไม่มีไฟ') : (c.props.rcdSlot === 'yes' ? 'ยังไม่มีเมนกันดูดในช่องเมนกันดูด' : 'ยังไม่มีเมนในช่องเมน')} · ${fmtA(bus.I)} / ${bus.rating} A · ลูกย่อยแบบเสียบ ${bus.feeds.length} ตัว</b></div>` : '';
@@ -70,9 +75,29 @@ function compPanel(el, store, c, sim, act) {
     ? 'แบบเสียบบัสบาร์: ไม่มีขั้ว L เข้าให้ต่อสาย รับไฟ L จากบัสบาร์เมื่ออยู่ในช่องลูกย่อย' + (c.type === 'rcbo' ? ' · ขั้ว N เข้า ต้องเดินสายจากบาร์ N เอง' : '')
     : 'แบบ 2 ขั้ว: ไม่ต่อบัสบาร์อัตโนมัติ ต้องเดินสาย L เข้า (และ N) เอง ใช้ฝึกต่อวงจรภายนอก วางในตู้หรือนอกตู้ก็ได้'}</div>` : '';
 
+  // อุปกรณ์ชุดใหม่: ข้อมูลเฉพาะ
+  let extra = '';
+  if (c.type === 'switch4') extra = `<div class="note">ต่อคั่นกลางสาย Traveler ระหว่างสวิตช์ 2 ทาง 2 ตัว: T1 และ T2 ของสวิตช์ตัวแรกเข้า A1 และ A2 · B1 และ B2 ไป T1 และ T2 ของสวิตช์ตัวสุดท้าย · ท่าตรง A1–B1, A2–B2 · ท่าไขว้ A1–B2, A2–B1</div>`;
+  if (def.dimmer) {
+    const names = (info.loads || []).map((id) => store.comp(id)?.label).filter(Boolean);
+    extra = `<div class="kv"><span>โหลดปลายทาง</span><b>${names.length ? esc(names.join(', ')) + ` · ${info.totW || 0} / ${c.props.maxW} W` : 'ยังไม่มี'}</b></div>
+      <div class="note">ต่อแทนสวิตช์ 1 ทาง: L เข้า จากเบรกเกอร์ · L ออก ไปขั้ว L ของ${c.props.kind === 'fan' ? 'พัดลม' : 'หลอดไฟ'} · ระดับ 0/ปิด = ตัดวงจร</div>
+      <div class="note small-note">* ${esc(DIMMER_NOTE)}</div>`;
+  }
+  if (def.timed) extra = `<div class="note">${c.type === 'photo_sw' ? 'สวิตช์แสงแดดจำลองความมืด/สว่างจากนาฬิกาบนแถบเครื่องมือ' : 'สวิตช์ตั้งเวลาเปิด-ปิดตามนาฬิกาบนแถบเครื่องมือ'} · ต่อ L เข้า จากเบรกเกอร์, N จากสาย N (เลี้ยงวงจรในตัว), L ออก ไปโหลด · ไม่ต่อ N จะไม่ทำงาน</div>`;
+  if (c.type === 'jbox') {
+    const j = info.joint;
+    extra = (j && j.term ? `<div class="kv"><span>จุดต่อขั้ว ${esc(j.term)}</span><b class="${j.heat === 'hot' ? 'bad-txt' : j.heat === 'warm' ? 'warn-txt2' : ''}">${j.level === 'open' ? 'หลุด ไม่มีกระแสผ่าน' : `${JOINT_R[j.level]} Ω · ${fmtA(j.I)} A · ร้อน ${j.P.toFixed(1)} W · แรงดันตก ${j.Vd.toFixed(1)} V`}</b></div>` : '')
+      + `<div class="note">ขั้วในแถวเดียวกันต่อถึงกัน (L1–L4, N1–N4, G1–G4) · ใช้พักสายแยกไปหลายจุด · ตั้ง "ขั้วที่ต่อหลวม" เพื่อตั้งโจทย์: จุดต่อหลวมทำให้เกิดความร้อน (I²R) และแรงดันปลายทางตก โดยเบรกเกอร์ไม่ตัด</div>
+      <div class="note small-note">* ${esc(TEST_NOTE)}</div>`;
+  }
+  if (c.type === 'fan' && info.on && info.scale !== undefined) extra = `<div class="kv"><span>รอบพัดลม (จากตัวปรับรอบ)</span><b>${Math.round(info.scale * 100)}%</b></div>`;
+  if (c.type === 'earth_rod') extra = `<div class="note">กดปุ่ม "ดิน Ω" (E) แล้วคลิกหลักดินเพื่อวัดค่า · เกณฑ์ในโปรแกรม ≤ 5 Ω</div>`;
+
   let ctrl = '';
   if (def.toggle === 'onoff') ctrl += `<button data-act="toggle" class="btn ${s.on ? '' : 'primary'}">${s.on ? 'สับลง (OFF)' : s.tripped ? 'รีเซ็ต / สับขึ้น (ON)' : 'สับขึ้น (ON)'}</button>`;
   if (def.toggle === 'pos2') ctrl += `<button data-act="toggle" class="btn">โยกไปตำแหน่ง ${s.pos === 2 ? 1 : 2}</button>`;
+  if (def.toggle === 'pos4') ctrl += `<button data-act="toggle" class="btn">สลับเป็นท่า${s.pos === 'cross' ? 'ตรง' : 'ไขว้'}</button>`;
   if (c.type === 'meter' && s.blown) ctrl += `<button data-act="resetMeter" class="btn primary">เปลี่ยนฟิวส์ / รีเซ็ตมิเตอร์</button>`;
   let faults = '';
   if (def.faults) {
@@ -97,7 +122,7 @@ function compPanel(el, store, c, sim, act) {
 
   el.innerHTML = `<div class="p-head"><div class="p-type">${esc(def.name)}</div>${status}</div>
     ${field('ชื่อเรียก', `<input data-label value="${esc(c.label)}" maxlength="16">`)}
-    ${propsHtml}${reading}${din}${mountInfo}${cuInfo}${thru}${leakRow}${checkRow}${loadRows}${touchRow}
+    ${propsHtml}${reading}${din}${mountInfo}${cuInfo}${extra}${thru}${leakRow}${checkRow}${loadRows}${touchRow}
     ${ctrl ? `<div class="btn-row">${ctrl}</div>` : ''}${faults}
     <div class="btn-row foot">
       ${def.noRotate || def.din ? '' : '<button data-act="rotate" class="btn">หมุน (R)</button>'}
@@ -109,6 +134,7 @@ function compPanel(el, store, c, sim, act) {
     const spec = def.props[inp.dataset.prop];
     let v = inp.value;
     if (spec.type === 'text') v = v.trim().slice(0, 24);
+    else if (spec.type === 'time') { if (!/^\d{2}:\d{2}$/.test(v)) return; }
     else if (spec.type === 'number') { v = Number(v); if (!Number.isFinite(v)) return; v = Math.min(spec.max ?? v, Math.max(spec.min ?? v, v)); }
     else if (spec.options.every((o) => typeof o.value === 'number')) v = Number(v);
     act.setProp(c, inp.dataset.prop, v);
@@ -135,6 +161,7 @@ function wirePanel(el, store, w, sim, act) {
     ${field('ชนิด / สี', `<select data-w="type">${Object.entries(WIRE_TYPES).map(([k, v]) => `<option value="${k}" ${k === w.props.type ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
     ${field('ขนาดสาย (mm²)', `<select data-w="size">${WIRE_SIZES.map((v) => `<option value="${v}" ${Number(w.props.size) === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
     ${field('ความยาวสาย (m)', `<input data-w="length" type="number" min="0.1" max="500" step="0.5" value="${esc(w.props.length)}">`)}
+    ${field('ฉนวนสาย (ใช้ตั้งโจทย์)', `<select data-w="insul">${[[0, 'ปกติ (วัดได้ > 200 MΩ)'], [0.5, 'เสื่อม (0.5 MΩ)'], [0.05, 'เสื่อมมาก (0.05 MΩ)']].map(([v, l]) => `<option value="${v}" ${(Number(w.props.insul) || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
     <div class="sec-title">ค่าที่คำนวณได้</div>
     <div class="kv"><span>กระแสในสาย (แคลมป์)</span><b>${fmtA(st.I || 0)} A</b></div>
     <div class="kv"><span>ความต้านทานสาย</span><b>${(st.R || 0).toFixed(3)} Ω</b></div>
@@ -142,11 +169,13 @@ function wirePanel(el, store, w, sim, act) {
     <div class="kv"><span>ใช้ไปของพิกัด Iz</span><b class="${st.heat === 'hot' ? 'bad-txt' : st.heat === 'warm' ? 'warn-txt2' : ''}">${((st.ratio || 0) * 100).toFixed(0)} %</b></div>
     <div class="kv"><span>อุณหภูมิสายโดยประมาณ</span><b class="${st.heat === 'hot' ? 'bad-txt' : ''}">${(st.temp || 40).toFixed(0)} °C</b></div>
     <div class="note">Iz ≈ ${iz ? `${iz} A (ตาราง 5-20 กลุ่ม 2)` : '-'} <span class="star" title="${esc(IZ_NOTE)}">*</span> · ฉนวน PVC ทนได้ 70°C</div>
+    ${Number(w.props.insul) > 0 ? `<div class="warn-box">ฉนวนสายเส้นนี้เสื่อม (${w.props.insul} MΩ) — วัดด้วยเครื่องวัดฉนวนจะไม่ผ่านเกณฑ์ 1 MΩ · แก้โดยเปลี่ยนสายใหม่ (ตั้งเป็น "ปกติ")</div>` : ''}
     <div class="note small-note">* ${esc(IZ_NOTE)}</div>
     <div class="btn-row foot"><button data-act="delete" class="btn danger-outline">ลบสาย (Delete)</button></div>`;
   el.querySelectorAll('[data-w]').forEach((inp) => inp.addEventListener('change', () => {
     let v = inp.value;
-    if (inp.dataset.w !== 'type') { v = Number(v); if (!Number.isFinite(v) || v <= 0) return; }
+    if (inp.dataset.w === 'insul') { v = Number(v); v = v > 0 ? v : null; } // ปกติ = ลบค่าออก (ไฟล์เดิมไม่เปลี่ยน)
+    else if (inp.dataset.w !== 'type') { v = Number(v); if (!Number.isFinite(v) || v <= 0) return; }
     act.setWireProp(w, inp.dataset.w, v);
   }));
   el.querySelector('[data-act="delete"]').addEventListener('click', () => act.deleteSelection());
@@ -175,6 +204,9 @@ function boardPanel(el, store, sim) {
       <li>Ctrl+Z ย้อนกลับ · Ctrl+Y ทำซ้ำ · Delete ลบ · R หมุน</li>
       <li>แคลมป์มิเตอร์ (C): คลิกสายเพื่ออ่านกระแส</li>
       <li>โวลต์มิเตอร์ (V): คลิกขั้วที่ 1 แล้วขั้วที่ 2 เพื่ออ่านแรงดัน</li>
+      <li>เครื่องวัดฉนวน (I): สับเบรกเกอร์ลงก่อน คลิกขั้วสาย L แล้วบาร์ G · ผ่านเมื่อ ≥ 1 MΩ</li>
+      <li>เครื่องวัดดิน (E): คลิกที่หลักดิน · ผ่านเมื่อ ≤ 5 Ω</li>
+      <li>นาฬิกาบนแถบเครื่องมือ: เลื่อนเวลาเพื่อทดสอบสวิตช์แสงแดดและสวิตช์ตั้งเวลา</li>
       <li>จุดต่อ N-G (TN-C-S): เดินสายจาก N ก่อน RCD ไปบาร์ G 1 จุด</li>
       <li>เมนในช่องเมนจ่าย L ลงบัสบาร์เอง ลูกย่อยแบบเสียบรับ L จากบัสบาร์ ส่วนสาย N ออกของเมนต้องเดินไปบาร์ N เอง</li>
     </ul>
