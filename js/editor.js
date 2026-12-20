@@ -467,6 +467,8 @@ export class Editor {
     if (e.key === 'Alt') { e.preventDefault(); this.setAlt(true); return; }
     // G = เปิด/ปิดการดูดติดกริด (รับทั้งแป้นอังกฤษและแป้นไทยตำแหน่งเดียวกัน)
     if (!ctrl && !e.altKey && (e.key === 'g' || e.key === 'G' || e.code === 'KeyG')) { this.hooks.toggleSnap?.(); return; }
+    // P = เริ่ม/หยุดจ่ายไฟ (รับแป้นไทยตำแหน่งเดียวกันด้วย)
+    if (!ctrl && !e.altKey && (e.key === 'p' || e.key === 'P' || e.code === 'KeyP')) { this.hooks.togglePower?.(); return; }
     if (ctrl && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) { e.preventDefault(); this.hooks.undo(); return; }
     if (ctrl && (e.key === 'y' || e.key === 'Y' || ((e.key === 'z' || e.key === 'Z') && e.shiftKey))) { e.preventDefault(); this.hooks.redo(); return; }
     if (e.code === 'Space') { e.preventDefault(); this.space = true; this.svg.classList.add('panning'); return; }

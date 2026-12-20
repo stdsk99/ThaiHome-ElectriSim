@@ -59,7 +59,7 @@ function autoView(store, sim) {
   const orphans = loadComps.filter((c) => !assigned.has(c.id));
   const meter = doc.comps.find((c) => DEFS[c.type].source);
   const main = doc.comps.find((c) => c.parent && c.slot < CU.mainMods);
-  return `<div class="phase-note">ข้อมูลสดจากกระดาน แบ่งวงจรตามอุปกรณ์ป้องกันที่จ่ายไฟให้โหลดโดยตรง · Ib คือกระแสที่ใช้อยู่จริงตอนนี้ · Iz ตามตาราง 5-20 กลุ่มที่ 2 ของ วสท. 2556 (ดูหมายเหตุในแผงสายไฟ)</div>
+  return `${sim?.dead ? '<div class="warn-box">ตอนนี้หยุดจ่ายไฟอยู่ จึงยังไม่มีกระแส (Ib จริง = 0) — กด "▶ จ่ายไฟ" (P) เพื่อดูกระแสที่ใช้จริง · ช่องอื่นในตารางยังใช้ได้ตามปกติ</div>' : ''}<div class="phase-note">ข้อมูลสดจากกระดาน แบ่งวงจรตามอุปกรณ์ป้องกันที่จ่ายไฟให้โหลดโดยตรง · Ib คือกระแสที่ใช้อยู่จริงตอนนี้ · Iz ตามตาราง 5-20 กลุ่มที่ 2 ของ วสท. 2556 (ดูหมายเหตุในแผงสายไฟ)</div>
     <table class="ls"><thead><tr><th>วงจร</th><th>อุปกรณ์ป้องกัน</th><th>โหลดในวงจร</th><th>ติดตั้ง (W)</th><th>Ib จริง (A)</th><th>In (A)</th><th>สาย (mm²)</th><th>Iz (A)</th><th>Ib ≤ In ≤ Iz</th><th>% แรงดันตก</th><th>สถานะ</th></tr></thead>
     <tbody>${rows.join('') || '<tr><td colspan="11" class="muted">ยังไม่มีวงจรที่จ่ายไฟให้โหลด (ต้องมีมิเตอร์ เบรกเกอร์ และโหลดที่ต่อสายแล้ว)</td></tr>'}</tbody>
     <tfoot><tr><td colspan="3">รวม</td><td class="num">${totalW}</td><td class="num">${f(sim?.totalI)}</td><td colspan="6">กำลังที่ใช้อยู่ ${f(sim?.totalP, 0)} W${main ? ` · เมน ${esc(main.label)} ${main.props.rating}A` : ''}${meter ? ` · มิเตอร์ ${esc(meter.props.rating)}` : ''}</td></tr></tfoot></table>

@@ -26,6 +26,15 @@ button, select, input { font-family: inherit; font-size: 13px; }
 .tab.active { color: #fff; border-bottom-color: #ffd400; }
 .pill { padding: 4px 10px; border-radius: 12px; font-size: 12px; white-space: nowrap; }
 .pill.on { background: #1f9d55; } .pill.off { background: #56606b; }
+/* ปุ่มเริ่ม/หยุดจ่ายไฟ (P) และป้ายสถานะมุมขวาบนของกระดาน */
+.power-btn { background: #1f9d55; border-color: #27b263; font-weight: 700; white-space: nowrap; touch-action: manipulation; }
+.power-btn:hover:not(:disabled) { background: #23b060; }
+.power-btn.on { background: #c0392b; border-color: #d9534f; }
+.power-btn.on:hover:not(:disabled) { background: #d64535; }
+.power-badge { position: absolute; right: 12px; top: 10px; z-index: 4; padding: 5px 12px; border-radius: 14px; font-size: 13px; font-weight: 700; color: #fff; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.power-badge.off { background: #7b8591; }
+.power-badge.on { background: #d0312d; }
+.power-badge.on::before { content: '⚡ '; }
 .file-warning { background: #fff3cd; color: #6b4e00; padding: 10px 16px; border-bottom: 1px solid #e8d38a; }
 
 /* ---------- โครงหน้า ---------- */

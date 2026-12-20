@@ -185,16 +185,20 @@ function boardPanel(el, store, sim) {
   const d = store.doc;
   const loads = d.comps.filter((c) => sim?.comps[c.id]?.on && DEFS[c.type].loads({ ...c, state: c.state }).length);
   el.innerHTML = `<div class="p-head"><div class="p-type">ภาพรวมกระดาน</div>
-      ${sim?.hasSource ? '<span class="badge ok">มีไฟเข้า</span>' : '<span class="badge off">ไม่มีไฟ</span>'}</div>
+      ${sim?.hasSource ? '<span class="badge ok">มีไฟเข้า</span>' : sim?.dead ? '<span class="badge off">หยุดจ่ายไฟ</span>' : '<span class="badge off">ไม่มีไฟ</span>'}</div>
     <div class="kv"><span>อุปกรณ์</span><b>${d.comps.length}</b></div>
     <div class="kv"><span>สายไฟ</span><b>${d.wires.length}</b></div>
     <div class="kv"><span>โหลดที่ทำงาน</span><b>${loads.length}</b></div>
     <div class="kv"><span>กำลังไฟรวม</span><b>${(sim?.totalP || 0).toFixed(0)} W</b></div>
     <div class="kv"><span>กระแสรวม (โดยประมาณ)</span><b>${fmtA(sim?.totalI || 0)} A</b></div>
+    ${sim?.dead ? `<div class="sec-title">ตรวจก่อนจ่ายไฟ</div>
+      <div class="note small-note">ยังไม่จ่ายไฟ: ตรวจเฉพาะการต่อสาย (จุดต่อ N-G สายดิน สีสาย ช่องในตู้ ขนาดสายกับเบรกเกอร์) · กด "▶ จ่ายไฟ" (P) เพื่อทดสอบการทำงานจริง</div>
+      ${(sim.warnings || []).length ? '' : '<div class="ok-box">ไม่พบจุดผิดที่ตรวจได้ก่อนจ่ายไฟ</div>'}` : ''}
     ${(sim?.warnings || []).map((w) => `<div class="warn-box ${w.startsWith('อันตราย') ? 'danger' : ''}">${esc(w)}</div>`).join('')}
     ${(sim?.notes || []).map((w) => `<div class="ok-box">${esc(w)}</div>`).join('')}
     <div class="sec-title">วิธีใช้ย่อ</div>
     <ul class="help">
+      <li>ปุ่ม "▶ จ่ายไฟ" / "■ หยุดจ่ายไฟ" (P): ต่อสายตอนไม่มีไฟ แล้วกดจ่ายไฟเพื่อทดสอบ · เปิดงานขึ้นมาจะเริ่มที่ไม่มีไฟเสมอ</li>
       <li>คลิกอุปกรณ์ในแถบซ้าย แล้วคลิกบนกระดานเพื่อวาง</li>
       <li>อุปกรณ์ราง DIN ให้วางบนแถบรางในตู้ จะเข้าช่องเอง</li>
       <li>เดินสาย: คลิกขั้ว → คลิกจุดหักมุม → คลิกขั้วปลาย</li>

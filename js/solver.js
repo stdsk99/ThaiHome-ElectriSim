@@ -303,6 +303,9 @@ function pickDownstream(circuit, states, cands, Lk, ctx) {
 export function solve(circuit, opts = {}) {
   // opts.deferThermal = true: ไม่สั่ง Thermal Trip ทันที ให้หน้าจอสะสมความร้อนแบบเร่งเวลาเอง (ดู overloads)
   // opts.noRcd = true: ไม่ให้ RCD ตัด (ใช้ตรวจเรื่องอื่นในด่านฝึกหัด แม้ RCD ตัดอยู่)
+  // opts.dead = true: หยุดจ่ายไฟ (ปุ่ม "หยุดจ่ายไฟ") — ไม่มีแรงดันจากมิเตอร์ ไม่คำนวณกระแส ไม่มีทริป
+  //   ยังตรวจการต่อสาย (จุดต่อ N-G สายดิน สีสาย วางผิดช่อง Ib ≤ In ≤ Iz ฯลฯ) และสถานะอุปกรณ์ไม่ถูกเปลี่ยน
+  const dead = !!opts.dead;
   const states = cloneStates(circuit);
   const events = [];
   const warnings = [];
@@ -317,7 +320,7 @@ export function solve(circuit, opts = {}) {
   const label = (id) => circuit.comps.find((c) => c.id === id)?.label || id;
   const wireById = new Map(circuit.wires.map((w) => [w.id, w]));
 
-  for (let iter = 0; meter && iter < 60; iter++) {
+  for (let iter = 0; meter && !dead && iter < 60; iter++) {
     if (states[meter.id].blown) break;
 
     // ---- 1) ลัดวงจรตรง (L ชน N โดยไม่ผ่านโหลด) → Magnetic Trip ----
@@ -374,9 +377,11 @@ export function solve(circuit, opts = {}) {
   }
 
   // ---------- สถานะสุดท้าย ----------
-  const live = !!meter && !states[meter.id].blown;
+  const live = !!meter && !states[meter.id].blown && !dead;
   const ctx = makeCtx(circuit, states);
-  const an = meter ? analyze(circuit, states, meter, ctx) : null;
+  // หยุดจ่ายไฟ: คำนวณเหมือนไม่มีแรงดันจากมิเตอร์ (ใช้สำเนาสถานะ ไม่แก้สถานะจริงของมิเตอร์)
+  const anStates = dead && meter ? { ...states, [meter.id]: { ...states[meter.id], blown: true } } : states;
+  const an = meter ? analyze(circuit, anStates, meter, ctx) : null;
   const volt = (k) => (an ? an.volt(k) : null);
   const g = buildGraph(circuit, states, null, ctx);
   const rootN = meter ? g.dsu.find(Nk) : null;
@@ -455,7 +460,9 @@ export function solve(circuit, opts = {}) {
     if (def.timed) {
       info.enabled = ctx.enabled.has(c.id);
       info.closed = timedClosed(c, ctx);
-      if (potential(key(c.id, 'L_in')) === 'L' && !info.enabled) warnings.push(`${c.label}: ${def.name} มีไฟเข้าแต่ยังไม่ได้ต่อขั้ว N — วงจรในตัวไม่มีไฟเลี้ยงจึงไม่ทำงาน ต้องเดินสาย N มาที่ขั้ว N ด้วย`);
+      // หยุดจ่ายไฟ: ตรวจจากการเดินสายแทน (ต่อสาย L เข้าแล้ว แต่ขั้ว N ยังไม่มีสาย)
+      const wired = (t) => { const k = key(c.id, t); return circuit.wires.some((w) => key(w.from.c, w.from.t) === k || key(w.to.c, w.to.t) === k); };
+      if (dead ? wired('L_in') && !wired('N') : potential(key(c.id, 'L_in')) === 'L' && !info.enabled) warnings.push(`${c.label}: ${def.name} ${dead ? 'ต่อสาย L เข้าแล้ว' : 'มีไฟเข้า'}แต่ยังไม่ได้ต่อขั้ว N — วงจรในตัวไม่มีไฟเลี้ยงจึงไม่ทำงาน ต้องเดินสาย N มาที่ขั้ว N ด้วย`);
     }
     if (def.dimmer) {
       const fed = ctx.dimLoads.get(c.id) || [];
@@ -552,13 +559,13 @@ export function solve(circuit, opts = {}) {
   }
 
   if (!meter) warnings.push('ยังไม่มีมิเตอร์ไฟ (แหล่งจ่าย) บนกระดาน');
-  else if (!live) warnings.push('ไฟดับทั้งบ้าน: ฟิวส์/สายเมนการไฟฟ้าขาดจากการลัดวงจรที่ไม่มีเบรกเกอร์ป้องกัน — กดรีเซ็ตที่มิเตอร์');
+  else if (!live && states[meter.id].blown) warnings.push('ไฟดับทั้งบ้าน: ฟิวส์/สายเมนการไฟฟ้าขาดจากการลัดวงจรที่ไม่มีเบรกเกอร์ป้องกัน — กดรีเซ็ตที่มิเตอร์');
 
   const voltages = {};
   for (const k of g.dsu.p.keys()) voltages[k] = volt(k);
   voltages[TE] = an ? Vte : null;
 
-  return { hasSource: live, states, events, warnings, notes, terminals, voltages, wires, comps, totalI, totalP, overloads };
+  return { hasSource: live, dead, states, events, warnings, notes, terminals, voltages, wires, comps, totalI, totalP, overloads };
 }
 
 // ---------- ตรวจการออกแบบ: Ib ≤ In ≤ Iz และ TN-C-S ----------

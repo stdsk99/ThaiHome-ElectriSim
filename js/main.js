@@ -31,7 +31,8 @@ const svg = $('#board');
 const viewport = $('#viewport');
 const layers = { comps: $('#layer-comps'), wires: $('#layer-wires'), terms: $('#layer-terms') };
 const overlayLayer = $('#layer-overlay');
-const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null };
+// powered: ปุ่ม "จ่ายไฟ" / "หยุดจ่ายไฟ" (ไม่บันทึกในไฟล์ · เปิดโปรแกรม/กระดานใหม่/ด่าน/นำเข้า เริ่มที่ "ไม่มีไฟ")
+const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null, powered: false };
 let sim = null;
 let tab = 'board';
 let faultTimer = null;
@@ -39,7 +40,7 @@ const log = [];
 
 // ---------- จำลองไฟฟ้า ----------
 function simulate() {
-  sim = solve(store.doc, { deferThermal: true });
+  sim = solve(store.doc, { deferThermal: true, dead: !ui.powered });
   sim.warnings.unshift(...store.layoutWarnings());
   for (const id of Object.keys(ui.heat)) if (!store.comp(id)) delete ui.heat[id];
   for (const id of changedStates(store.doc, sim)) store.comp(id).state = sim.states[id];
@@ -59,6 +60,28 @@ function simulate() {
     clearTimeout(faultTimer);
     faultTimer = setTimeout(() => { ui.fault = null; refresh({ solve: false, save: false }); }, 6000);
   }
+}
+
+// ---------- ปุ่มเริ่ม/หยุดจ่ายไฟ ----------
+// หยุด: ไม่คำนวณกระแส (หลอดดับ พัดลมหยุด ไม่มีทริป) แต่ยังสับเบรกเกอร์/สวิตช์ ปรับดิมเมอร์ วัดฉนวน/ดินได้
+// หยุดแล้วเบรกเกอร์ที่ทริปยังค้างทริป (สถานะอยู่ในงาน) ส่วนแถบความร้อนรีเซ็ต
+function setPower(on, opts = {}) {
+  on = !!on;
+  const was = ui.powered;
+  ui.powered = on;
+  if (!on) { ui.heat = {}; ui.fault = null; clearTimeout(faultTimer); }
+  renderPowerUI();
+  if (opts.quiet) return;
+  if (was !== on) addLog(on ? 'เริ่มจ่ายไฟ' : 'หยุดจ่ายไฟ');
+  refresh({ save: false });
+  status(on ? 'จ่ายไฟอยู่ — กด "■ หยุดจ่ายไฟ" (P) ก่อนแก้สายหรือวัดฉนวน' : 'หยุดจ่ายไฟแล้ว — ต่อสาย ตรวจก่อนจ่ายไฟ แล้วกด "▶ จ่ายไฟ" (P)');
+}
+function renderPowerUI() {
+  const on = ui.powered;
+  const b = $('#btn-power');
+  if (b) { b.textContent = on ? '■ หยุดจ่ายไฟ' : '▶ จ่ายไฟ'; b.classList.toggle('on', on); b.title = on ? 'หยุดจ่ายไฟ (P)' : 'เริ่มจ่ายไฟให้วงจร (P)'; }
+  const g = $('#power-badge');
+  if (g) { g.textContent = on ? 'จ่ายไฟอยู่' : 'ไม่มีไฟ'; g.className = 'power-badge ' + (on ? 'on' : 'off'); }
 }
 
 // ---------- Thermal Trip แบบเร่งเวลา: สะสมความร้อนแล้วตัดภายในไม่กี่วินาที ----------
@@ -149,7 +172,7 @@ function updateProbe() {
     else {
       const st = sim?.wires[w.id] || {};
       big = `${(st.I || 0) >= 10 ? st.I.toFixed(1) : (st.I || 0).toFixed(2)} A`;
-      sub = `สาย ${store.comp(w.from.c)?.label} → ${store.comp(w.to.c)?.label} · ${w.props.size} mm²`;
+      sub = `สาย ${store.comp(w.from.c)?.label} → ${store.comp(w.to.c)?.label} · ${w.props.size} mm²` + (ui.powered ? '' : ' · หยุดจ่ายไฟอยู่ ไม่มีกระแส');
       if (st.I > 0 && st.I < 0.1) big = `${(st.I * 1000).toFixed(1)} mA`;
       pr.text = big;
     }
@@ -157,9 +180,14 @@ function updateProbe() {
     if (!pr.a) sub = 'คลิกขั้วแรก (สายวัดสีแดง)';
     else if (!pr.b) sub = `แดง: ${name(pr.a)} — คลิกขั้วที่สอง (สายวัดสีดำ)`;
     else {
-      const v = probeVoltage(sim, ref(pr.a), ref(pr.b));
-      big = v === null ? 'OL' : `${v.toFixed(1)} V`;
-      sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${v === null ? ' · จุดลอย ไม่ได้ต่อกับวงจร' : ''}`;
+      if (!ui.powered) {
+        big = '0.0 V';
+        sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)} · หยุดจ่ายไฟอยู่ ไม่มีแรงดัน — กด "▶ จ่ายไฟ" เพื่อวัดค่าจริง`;
+      } else {
+        const v = probeVoltage(sim, ref(pr.a), ref(pr.b));
+        big = v === null ? 'OL' : `${v.toFixed(1)} V`;
+        sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${v === null ? ' · จุดลอย ไม่ได้ต่อกับวงจร' : ''}`;
+      }
     }
   }
   // ข้อความย่อยมาจากชื่ออุปกรณ์ที่ผู้ใช้ตั้งเอง: escape ก่อน แล้วคืนเฉพาะป้ายผ่าน/ไม่ผ่านที่โปรแกรมสร้าง
@@ -356,6 +384,7 @@ const editor = new Editor(svg, store, {
   redo: () => { if (store.redo()) { editor.cancel(); refresh(); status('ทำซ้ำ (Ctrl+Y)'); } },
   view: (save) => { applyView(); if (save) autosave(store); },
   toggleSnap: () => setGrid({ snap: !gridSet.snap }, gridMsg),
+  togglePower: () => setPower(!ui.powered),
   cursor: (p) => { $('#coords').textContent = `x ${p[0] / 20} · y ${p[1] / 20}`; },
 });
 
@@ -364,8 +393,9 @@ buildPalette($('#palette'), (type, preset) => editor.startPlace(type, preset));
 // ---------- แถบเครื่องมือ ----------
 $('#btn-new').addEventListener('click', () => {
   if (!confirm('เริ่มกระดานใหม่? งานบนกระดานตอนนี้จะหายไป (Export เก็บไว้ก่อนได้)')) return;
-  newSandbox(store); editor.cancel(); ui.mission = null; ui.heat = {}; modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่');
+  newSandbox(store); editor.cancel(); ui.mission = null; setPower(false, { quiet: true }); modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่ (ยังไม่จ่ายไฟ)');
 });
+$('#btn-power').addEventListener('click', (e) => { e.currentTarget.blur(); setPower(!ui.powered); });
 $('#btn-export').addEventListener('click', () => { exportJSON(store); status('ดาวน์โหลดไฟล์ .json แล้ว'); });
 $('#btn-import').addEventListener('click', () => $('#file-import').click());
 $('#file-import').addEventListener('change', async (e) => {
@@ -373,8 +403,8 @@ $('#file-import').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     const doc = await importJSON(f);
-    store.replaceDoc(doc); migrateDoc(); editor.cancel(); ui.mission = null; ui.heat = {}; modeSel.value = modeById(store.doc.mode).id; fitView(); refresh();
-    addLog(`นำเข้าไฟล์ ${f.name}`); status('นำเข้าไฟล์เรียบร้อย');
+    store.replaceDoc(doc); migrateDoc(); editor.cancel(); ui.mission = null; setPower(false, { quiet: true }); modeSel.value = modeById(store.doc.mode).id; fitView(); refresh();
+    addLog(`นำเข้าไฟล์ ${f.name} (ยังไม่จ่ายไฟ)`); status('นำเข้าไฟล์เรียบร้อย — กด "▶ จ่ายไฟ" (P) เมื่อพร้อมทดสอบ');
   } catch (err) { toast('นำเข้าไม่ได้: ' + err.message, 'danger'); }
 });
 $('#btn-clamp').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'clamp' ? editor.cancel() : editor.startProbe('clamp')));
@@ -403,10 +433,10 @@ modeSel.addEventListener('change', () => {
 function startMode(id) {
   setupMode(store, id);
   modeSel.value = modeById(id).id;
-  editor.cancel(); ui.mission = null; ui.heat = {};
+  editor.cancel(); ui.mission = null; setPower(false, { quiet: true });
   fitView(); refresh();
-  addLog(`เริ่ม ${modeById(id).name}`);
-  status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน' : 'อ่านโจทย์ที่แผงด้านขวา แล้วกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
+  addLog(`เริ่ม ${modeById(id).name} (ยังไม่จ่ายไฟ)`);
+  status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)' : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
 }
 
 // ---------- แผงโจทย์ (ด่าน 1–5) ----------
@@ -459,8 +489,9 @@ function fitView() {
 }
 
 // เปิดให้ทดสอบอัตโนมัติ/ดีบักผ่าน Console ได้
-window.electrisim = { store, actions, get sim() { return sim; }, refresh, editor, tickThermal, startMode, ui };
+window.electrisim = { store, actions, get sim() { return sim; }, refresh, editor, tickThermal, startMode, ui, setPower };
 
+renderPowerUI();
 refresh({ save: false });
-addLog(saved ? 'โหลดงานที่บันทึกไว้ในเครื่องแล้ว' : 'เริ่มกระดาน Sandbox (ตู้ 8 ช่อง)');
-status('พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน');
+addLog((saved ? 'โหลดงานที่บันทึกไว้ในเครื่องแล้ว' : 'เริ่มกระดาน Sandbox (ตู้ 8 ช่อง)') + ' · ยังไม่จ่ายไฟ');
+status('พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)');
