@@ -224,6 +224,14 @@ body.touch-ui .touchbar:not([hidden]) { display: flex; flex-wrap: wrap; position
 @keyframes blink { 50% { opacity: .2; } }
 .draft { fill: none; stroke-width: 3; stroke-dasharray: 8 5; opacity: .85; pointer-events: none; }
 .corner { fill: #fff; stroke: var(--accent); stroke-width: 2; pointer-events: none; }
+/* แก้แนวสาย: จุดจับของสายที่เลือก (ไม่รับคลิกเอง — editor.js หาจุดจับจากระยะ) และรูปเคอร์เซอร์ */
+.w-handle { fill: #fff; stroke: var(--accent); pointer-events: none; }
+.w-end { fill: var(--accent); stroke: #fff; pointer-events: none; }
+.w-end.active { fill: #fff; stroke: var(--accent); }
+#board.over-seg-h, #board.over-seg-h *, #board.dragging-seg-h, #board.dragging-seg-h * { cursor: ns-resize !important; }
+#board.over-seg-v, #board.over-seg-v *, #board.dragging-seg-v, #board.dragging-seg-v * { cursor: ew-resize !important; }
+#board.over-handle, #board.over-handle *, #board.dragging-handle, #board.dragging-handle * { cursor: move !important; }
+#board.over-end, #board.over-end *, #board.dragging-end, #board.dragging-end * { cursor: crosshair !important; }
 .ghost { opacity: .5; pointer-events: none; }
 
 /* Load Schedule */

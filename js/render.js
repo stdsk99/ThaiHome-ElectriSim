@@ -1,20 +1,13 @@
 // render.js — วาดกระดาน CAD ด้วย SVG (อุปกรณ์ สายไฟ ขั้วต่อ และสิ่งที่กำลังวาด)
 import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount, cuLayout, isPlugOn, busRating, dimFactor, JB_ROW_X0, jbTermX } from './catalog.js';
 import { key } from './solver.js';
+import { orthoRoute, dedupe } from './wireedit.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const fmtA = (I) => (I >= 10 ? I.toFixed(1) : I.toFixed(2));
 
-// เส้นหักฉาก 90°: ถ้าจุดถัดไปไม่อยู่แนวเดียวกัน จะเติมจุดหักมุมให้ (แนวนอนก่อน)
-export function orthoRoute(points) {
-  const out = [];
-  for (const p of points) {
-    const q = out[out.length - 1];
-    if (q && q[0] !== p[0] && q[1] !== p[1]) out.push([p[0], q[1]]);
-    if (!q || q[0] !== p[0] || q[1] !== p[1]) out.push([p[0], p[1]]);
-  }
-  return out;
-}
+// เส้นหักฉาก 90° (ย้ายไปอยู่ใน wireedit.js เพื่อใช้ร่วมกับการแก้แนวสาย)
+export { orthoRoute };
 const pathD = (pts) => pts.map((p, i) => (i ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ');
 
 export function wirePoints(store, w) {
@@ -491,6 +484,29 @@ export function renderOverlay(layer, store, ed) {
     if (pr.kind === 'volt') html += dot(pr.a, 'red', 'แดง') + dot(pr.b, 'black', 'ดำ');
     if (pr.kind === 'insul') html += dot(pr.a, 'megger', 'LINE') + dot(pr.b, 'megger', 'EARTH');
     if (pr.kind === 'earth' && pr.rod) { const r = store.comp(pr.rod); if (r) html += `<circle cx="${r.x}" cy="${r.y}" r="34" class="probe-dot earth"/><text x="${r.x}" y="${r.y - 40}" class="tiny probe-lbl">${esc(pr.text || '')}</text>`; }
+  }
+  // สายที่เลือก: จุดจับสำหรับแก้แนวสาย (วงกลม = จุดหักมุม, สี่เหลี่ยม = ปลายสาย) ขนาดบนจอคงที่ไม่ขึ้นกับการซูม
+  const sw = ed.mode === 'select' && store.selection?.kind === 'wire' ? store.wire(store.selection.id) : null;
+  if (sw) {
+    const z = store.view.zoom || 1, k = (ed.touchUI ? 1.5 : 1) / z;
+    const we = ed.wedit && ed.wedit.id === sw.id && ed.wedit.moved ? ed.wedit : null;
+    let poly = dedupe(wirePoints(store, sw) || []);
+    if (we?.kind === 'end' && poly.length) {
+      // กำลังลากปลายสาย: เส้นประจากปลายที่ไม่ขยับ ผ่านจุดหักมุมเดิม ไปยังเมาส์/ขั้วที่จะต่อ
+      const hv = ed.hoverTerm && termWorld(store.comp(ed.hoverTerm.c), ed.hoverTerm.t);
+      const tip = hv ? [hv.x, hv.y] : [Math.round(ed.mouse[0]), Math.round(ed.mouse[1])];
+      const other = we.side === 'from' ? poly[poly.length - 1] : poly[0];
+      const route = we.side === 'from' ? orthoRoute([tip, ...sw.pts, other]) : orthoRoute([other, ...sw.pts, tip]);
+      const t = WIRE_TYPES[sw.props.type] || WIRE_TYPES.L;
+      html += `<path d="${pathD(route)}" class="draft" stroke="${t.color}"/>`;
+      html += `<rect x="${tip[0] - 6 * k}" y="${tip[1] - 6 * k}" width="${12 * k}" height="${12 * k}" class="w-end active" style="stroke-width:${2 * k}"/>`;
+      poly = poly.filter((_, i) => (we.side === 'from' ? i > 0 : i < poly.length - 1));
+    }
+    poly.forEach((p, i) => {
+      const end = !we || we.kind !== 'end' ? i === 0 || i === poly.length - 1 : (we.side === 'from' ? i === poly.length - 1 : i === 0);
+      if (end) html += `<rect x="${p[0] - 5 * k}" y="${p[1] - 5 * k}" width="${10 * k}" height="${10 * k}" class="w-end" style="stroke-width:${1.6 * k}"/>`;
+      else html += `<circle cx="${p[0]}" cy="${p[1]}" r="${5 * k}" class="w-handle" style="stroke-width:${1.8 * k}"/>`;
+    });
   }
   if (ed.hoverTerm) {
     const p = termWorld(store.comp(ed.hoverTerm.c), ed.hoverTerm.t);
