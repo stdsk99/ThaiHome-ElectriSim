@@ -12,12 +12,12 @@ let view = 'auto';
 function ratedW(c) {
   if (c.type === 'lamp') return Number(c.props.watt) || 0;
   if (c.type === 'socket') return Number(c.props.plugW) || 0;
-  if (c.type === 'load') return Number(c.props.W) || 0;
+  if (c.type === 'load' || c.type === 'fan') return Number(c.props.W) || 0;
   return 0;
 }
 function loadName(c) {
   if (c.type === 'load') return LOAD_KINDS[c.props.kind]?.label || 'โหลด';
-  return c.type === 'lamp' ? 'หลอดไฟ' : c.type === 'socket' ? 'เต้ารับ' : DEFS[c.type].name;
+  return c.type === 'lamp' ? 'หลอดไฟ' : c.type === 'socket' ? 'เต้ารับ' : c.type === 'fan' ? 'พัดลมเพดาน' : DEFS[c.type].name;
 }
 
 export function renderLoadSchedule(el, store, sim) {
@@ -36,7 +36,7 @@ function autoView(store, sim) {
   const devs = Object.keys(cm).map(comp).filter((d) => d && cm[d.id].loads.length)
     .sort((a, b) => (a.parent ? a.slot : 99) - (b.parent ? b.slot : 99) || String(a.label).localeCompare(String(b.label)));
   const assigned = new Set(devs.flatMap((d) => cm[d.id].loads));
-  const loadComps = doc.comps.filter((c) => ['lamp', 'socket', 'load'].includes(c.type));
+  const loadComps = doc.comps.filter((c) => ['lamp', 'socket', 'load', 'fan'].includes(c.type));
   let totalW = 0;
   const rows = devs.map((d) => {
     const info = sim?.comps[d.id] || {};
@@ -59,7 +59,7 @@ function autoView(store, sim) {
   const orphans = loadComps.filter((c) => !assigned.has(c.id));
   const meter = doc.comps.find((c) => DEFS[c.type].source);
   const main = doc.comps.find((c) => c.parent && c.slot < CU.mainMods);
-  return `<div class="phase-note">ข้อมูลสดจากกระดาน แบ่งวงจรตามอุปกรณ์ป้องกันที่จ่ายไฟให้โหลดโดยตรง · Ib คือกระแสที่ใช้อยู่จริงตอนนี้ · Iz ใช้ค่าต่ำของช่วงโดยประมาณ (ดูหมายเหตุในแผงสายไฟ)</div>
+  return `<div class="phase-note">ข้อมูลสดจากกระดาน แบ่งวงจรตามอุปกรณ์ป้องกันที่จ่ายไฟให้โหลดโดยตรง · Ib คือกระแสที่ใช้อยู่จริงตอนนี้ · Iz ตามตาราง 5-20 กลุ่มที่ 2 ของ วสท. 2556 (ดูหมายเหตุในแผงสายไฟ)</div>
     <table class="ls"><thead><tr><th>วงจร</th><th>อุปกรณ์ป้องกัน</th><th>โหลดในวงจร</th><th>ติดตั้ง (W)</th><th>Ib จริง (A)</th><th>In (A)</th><th>สาย (mm²)</th><th>Iz (A)</th><th>Ib ≤ In ≤ Iz</th><th>% แรงดันตก</th><th>สถานะ</th></tr></thead>
     <tbody>${rows.join('') || '<tr><td colspan="11" class="muted">ยังไม่มีวงจรที่จ่ายไฟให้โหลด (ต้องมีมิเตอร์ เบรกเกอร์ และโหลดที่ต่อสายแล้ว)</td></tr>'}</tbody>
     <tfoot><tr><td colspan="3">รวม</td><td class="num">${totalW}</td><td class="num">${f(sim?.totalI)}</td><td colspan="6">กำลังที่ใช้อยู่ ${f(sim?.totalP, 0)} W${main ? ` · เมน ${esc(main.label)} ${main.props.rating}A` : ''}${meter ? ` · มิเตอร์ ${esc(meter.props.rating)}` : ''}</td></tr></tfoot></table>
@@ -98,7 +98,7 @@ function designView() {
   const main = MAIN_SIZES.find((m) => m >= totI) || MAIN_SIZES[MAIN_SIZES.length - 1];
   const meter = METERS.find(([, a]) => a >= totI) || METERS[METERS.length - 1];
   return `<div class="phase-note">ตารางออกแบบจากข้อมูลโหลดที่กำหนด (3 ห้องนอน 1 ห้องโถง 1 ห้องครัว 1 โรงจอดรถ 2 ห้องน้ำ 3 แอร์ 1 ปั๊มน้ำ 2 เครื่องทำน้ำอุ่น) แยกวงจรแสงสว่างและเต้ารับ
-      · Ib = VA ÷ 220 · %แรงดันตก = 2 × Ib × 0.0225 × ความยาว ÷ ขนาดสาย ÷ 220 × 100 · Iz ใช้ค่าต่ำของช่วงโดยประมาณ</div>
+      · Ib = VA ÷ 220 · %แรงดันตก = 2 × Ib × 0.0225 × ความยาว ÷ ขนาดสาย ÷ 220 × 100 · Iz ตามตาราง 5-20 กลุ่มที่ 2 ของ วสท. 2556 (อ้างจากเอกสารสอน)</div>
     <table class="ls"><thead><tr><th>วงจร</th><th>รายละเอียดโหลด</th><th>W</th><th>PF</th><th>VA</th><th>Ib (A)</th><th>เบรกเกอร์</th><th>สาย (mm²)</th><th>Iz (A)</th><th>Ib ≤ In ≤ Iz</th><th>ยาว (m)</th><th>% แรงดันตก</th></tr></thead>
     <tbody>${rows.map((r) => `<tr><td><b>${r.no}</b> ${esc(r.name)}</td><td>${esc(r.detail)}</td><td class="num">${r.W}</td><td class="num">${r.PF}</td>
       <td class="num">${f(r.VA, 0)}</td><td class="num">${f(r.Ib)}</td><td>MCB ${r.curve}${r.In}</td><td class="num">${r.size}</td><td class="num">${r.Iz}</td>
