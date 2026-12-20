@@ -388,8 +388,9 @@ $('#btn-redo').addEventListener('click', () => editor.hooks.redo());
 $('#btn-fit').addEventListener('click', () => { fitView(); refresh({ solve: false }); });
 $('#btn-zoom100').addEventListener('click', () => { store.view.zoom = 1; refresh({ solve: false }); });
 $('#grid-size').addEventListener('change', (e) => { const v = Number(e.target.value); e.target.blur(); if (GRID_SIZES.includes(v)) setGrid({ size: v }, gridMsg); });
-$('#btn-snap').addEventListener('click', () => setGrid({ snap: !gridSet.snap }, gridMsg));
-$('#btn-gridlines').addEventListener('click', () => setGrid({ show: !gridSet.show }, gridSet.show ? 'ซ่อนเส้นกริดแล้ว (ยังดูดติดกริดตามที่ตั้ง)' : 'แสดงเส้นกริดแล้ว'));
+// ปุ่มบนแถบสถานะ: ปล่อยโฟกัสหลังคลิก กัน Space/Enter ไปกดปุ่มซ้ำ
+$('#btn-snap').addEventListener('click', (e) => { e.currentTarget.blur(); setGrid({ snap: !gridSet.snap }, gridMsg); });
+$('#btn-gridlines').addEventListener('click', (e) => { e.currentTarget.blur(); setGrid({ show: !gridSet.show }, gridSet.show ? 'ซ่อนเส้นกริดแล้ว (ยังดูดติดกริดตามที่ตั้ง)' : 'แสดงเส้นกริดแล้ว'); });
 
 const modeSel = $('#mode');
 modeSel.innerHTML = MODES.map((m) => `<option value="${m.id}">${m.name}</option>`).join('');
