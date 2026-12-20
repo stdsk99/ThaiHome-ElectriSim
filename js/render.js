@@ -150,12 +150,14 @@ function drawShape(c, info, ui) {
         ${faultBadge(s)}`;
     case 'lamp': {
       // หลอดไฟแบบเหมือนจริง: ขั้วเกลียด (ด้านบน ต่อสาย) + กระเปาะแก้ว + ไส้หลอด · สว่างเมื่อได้รับไฟ
+      // อยู่ปลายดิมเมอร์ (k < 1): สีกระเปาะ/ไส้หลอด/วงแสง เปลี่ยนตามระดับ ขั้วหลอดไม่จางตาม (เปลี่ยนแค่ภาพ ไม่แตะการคำนวณ)
       const lit = info?.on, k = info?.scale ?? 1;
-      return `<g class="bulb ${lit ? 'lit' : ''}" transform="translate(0 -1) scale(1.5)" ${lit && k < 1 ? `style="opacity:${(0.45 + 0.55 * k).toFixed(2)}"` : ''}>
-        ${lit ? `<circle cx="0" cy="14" r="${(14 + 20 * k).toFixed(0)}" class="bulb-halo"/>` : ''}
-        <path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"/>
+      const dim = lit && k < 1 ? lampDimStyle(k) : null;
+      return `<g class="bulb ${lit ? 'lit' : ''}${dim ? ' dimmed' : ''}" transform="translate(0 -1) scale(1.5)">
+        ${lit ? `<circle cx="0" cy="14" r="${dim ? dim.haloR : 34}" class="bulb-halo"${dim ? ` style="opacity:${dim.haloOp}"` : ''}/>` : ''}
+        <path d="M-9 -12 C-9 -4 -22 0 -22 14 A22 22 0 1 0 22 14 C22 0 9 -4 9 -12 Z" class="bulb-glass"${dim ? ` style="fill:${dim.glass};stroke:${dim.rim}"` : ''}/>
         <path d="M-5 -10 L-4 8 M5 -10 L4 8" class="bulb-wire"/>
-        <path d="M-4 8 Q-2 3 0 8 Q2 13 4 8" class="bulb-filament"/>
+        <path d="M-4 8 Q-2 3 0 8 Q2 13 4 8" class="bulb-filament"${dim ? ` style="stroke:${dim.fil};stroke-width:${dim.filW}"` : ''}/>
         <rect x="-11" y="-34" width="22" height="22" rx="3" class="bulb-base"/>
         <path d="M-11 -29 L11 -27 M-11 -23 L11 -21 M-11 -17 L11 -15" class="bulb-thread"/>
         <rect x="-14" y="-38" width="28" height="6" rx="2" class="bulb-cap"/>
@@ -171,6 +173,33 @@ function drawShape(c, info, ui) {
     }
     default: return `<rect x="-20" y="-20" width="40" height="40" class="body"/>`;
   }
+}
+// สีหลอดไฟตามระดับดิมเมอร์ k (0–1): 100% เหลืองสว่าง → ~55% ส้มอ่อน → 10% เกือบเทา (คล้ายหลอดไส้ที่หรี่จริง)
+// ไส้หลอด ส้มสด → ส้มแดง → แดงหม่น · วงแสงเล็กและจางลงตามระดับ ที่ 10% แทบไม่มี
+const LAMP_STOPS = [
+  // k,    กระเปาะ,   ขอบแก้ว,   ไส้หลอด
+  [0.10, '#e4dfd9', '#a39d97', '#9c4a30'],
+  [0.55, '#ffd08f', '#e08a2e', '#e8621a'],
+  [1.00, '#fff3a6', '#e1a700', '#ff8c00'],
+];
+function mixHex(a, b, t) {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  return '#' + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+export function lampDimStyle(kRaw) {
+  const k = Math.min(1, Math.max(0.1, Number(kRaw) || 0));
+  const i = k <= LAMP_STOPS[1][0] ? 0 : 1;
+  const [k0, ...c0] = LAMP_STOPS[i], [k1, ...c1] = LAMP_STOPS[i + 1];
+  const t = (k - k0) / (k1 - k0);
+  const [glass, rim, fil] = c0.map((c, j) => mixHex(c, c1[j], t));
+  const kk = Math.min(1, Math.max(0, Number(kRaw) || 0));
+  return {
+    glass, rim, fil,
+    filW: (1.4 + 0.6 * kk).toFixed(2),
+    haloR: (8 + 26 * kk).toFixed(0),
+    haloOp: Math.pow(kk, 1.6).toFixed(2),
+  };
 }
 // ภาพเครื่องใช้ไฟฟ้าแบบเหมือนจริง (ใช้ทั้งบนกระดานและไอคอนในแถบอุปกรณ์) · on = กำลังทำงาน
 // พื้นที่วาด x −50…50, y −30…30 (ขั้วต่ออยู่เหนือภาพที่ y −40)
