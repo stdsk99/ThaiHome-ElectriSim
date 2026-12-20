@@ -5,8 +5,15 @@
 // เลื่อนกระดาน: ลากพื้นที่ว่าง, Space+ลาก, ปุ่มกลางเมาส์, ปุ่มลูกศร (Shift = ก้าวใหญ่), Shift+ลูกกลิ้ง = ซ้าย-ขวา
 // ซูม: ลูกกลิ้ง (ตรงจุดที่เมาส์ชี้)
 // เครื่องมือวัด: C แคลมป์, V โวลต์มิเตอร์, I เครื่องวัดฉนวน (Megger), E เครื่องวัดดิน
+// จอสัมผัส (เฉพาะเมื่อแตะด้วยนิ้ว ไม่กระทบเมาส์): สองนิ้วถ่าง/หุบ = ซูมและเลื่อน, แตะใกล้ขั้ว = เลือกขั้วที่ใกล้ที่สุด,
+//   แตะใกล้ก้านเบรกเกอร์/ปุ่มสวิตช์ = สับ, ต้องลากเกิน 8 px อุปกรณ์จึงย้าย, แตะค้างไม่ยกเลิกสาย,
+//   แถบปุ่มบนจอ (ถอยจุด / ยกเลิก / หมุน / ลบ / วางต่อ) แทนคีย์ลัด
 import { DEFS, GRID, termWorld, suggestWireType, isPlugOn, BUS_MAINS } from './catalog.js';
 import { snap } from './model.js';
+
+const TOUCH_TERM_PX = 18;   // รัศมีรับแตะรอบขั้ว (พิกเซลบนจอ) เมื่อใช้นิ้ว
+const TOUCH_TOGGLE_PX = 12; // ระยะรับแตะรอบก้านเบรกเกอร์/ปุ่มสวิตช์ เมื่อใช้นิ้ว
+const TOUCH_MOVE_PX = 8;    // นิ้วต้องขยับเกินนี้จึงนับเป็นการลาก (กันแตะแล้วอุปกรณ์ขยับเอง)
 
 export class Editor {
   constructor(svg, store, hooks) {
@@ -16,6 +23,9 @@ export class Editor {
     this.draft = null; this.place = null; this.drag = null; this.pan = null;
     this.space = false; this.hoverTerm = null;
     this.probe = null; // เครื่องมือวัด { kind: 'clamp' | 'volt' | 'insul' | 'earth', wire, at, a, b, rod }
+    // จอสัมผัส: นิ้วที่แตะอยู่, การถ่าง/หุบสองนิ้ว, การแตะที่รอทำตอนยกนิ้ว
+    this.touches = new Map(); this.pinch = null; this.pinchLock = false; this.tap = null;
+    this.lastPointer = 'mouse'; this.touchUI = false;
     this.bind();
   }
 
@@ -35,6 +45,51 @@ export class Editor {
     if (!el) return null;
     const [c, t] = el.dataset.term.split('|');
     return { c, t };
+  }
+
+  // ---------- จอสัมผัส: หาขั้ว/ก้านที่ใกล้นิ้ว ----------
+  // ขั้วที่ใกล้จุดแตะที่สุดภายในรัศมี px บนจอ (ไม่ขึ้นกับการซูม)
+  nearestTerm(ev, px = TOUCH_TERM_PX) {
+    const [wx, wy] = this.toWorld(ev), z = this.store.view.zoom || 1;
+    let best = null, bd = px;
+    for (const el of this.svg.querySelectorAll('#layer-terms [data-term]')) {
+      const d = Math.hypot(+el.getAttribute('cx') - wx, +el.getAttribute('cy') - wy) * z;
+      if (d <= bd) { bd = d; best = el; }
+    }
+    if (!best) return null;
+    const [c, t] = best.dataset.term.split('|');
+    return { c, t };
+  }
+  // ก้านเบรกเกอร์/ปุ่มกดสวิตช์ที่ใกล้จุดแตะภายใน px บนจอ → คืน id ของอุปกรณ์
+  nearestToggle(ev, px = TOUCH_TOGGLE_PX) {
+    let best = null, bd = px;
+    for (const el of this.svg.querySelectorAll('#layer-comps [data-toggle]')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const dx = Math.max(r.left - ev.clientX, 0, ev.clientX - r.right), dy = Math.max(r.top - ev.clientY, 0, ev.clientY - r.bottom);
+      const d = Math.hypot(dx, dy);
+      if (d <= bd) { bd = d; best = el; }
+    }
+    return best?.closest('[data-comp]')?.dataset.comp || null;
+  }
+  // แตะด้วยนิ้ว: ขั้วที่แตะโดนตรง ๆ หรือขั้วที่ใกล้ที่สุด
+  pickTerm(e) {
+    const t = this.termFromEvent(e);
+    if (t || e.pointerType !== 'touch') return t;
+    if (e.target.closest?.('[data-toggle]')) return null; // แตะโดนก้านตรง ๆ = สับ ไม่ใช่เดินสาย
+    return this.nearestTerm(e);
+  }
+  setTouchUI(on) {
+    if (this.touchUI === on) return;
+    this.touchUI = on;
+    document.body.classList.toggle('touch-ui', on);
+    this.hooks.touchbar?.();
+  }
+  // ถอยจุดหักมุมล่าสุดของสายที่กำลังเดิน (เหมือน Backspace) ถ้าไม่มีจุดแล้ว = ยกเลิกสาย
+  stepBack() {
+    if (this.mode !== 'wire') return;
+    if (this.draft.pts.length) this.draft.pts.pop(); else { this.cancel(); this.hooks.status('ยกเลิกแล้ว'); }
+    this.hooks.overlay();
   }
 
   // ---------- โหมด ----------
@@ -86,6 +141,7 @@ export class Editor {
     const wasProbe = this.mode === 'probe';
     this.mode = 'select'; this.draft = null; this.place = null; this.drag = null; this.probe = null;
     this.svg.classList.remove('placing', 'probing');
+    this.hooks.touchbar?.();
     if (wasProbe) this.hooks.changed?.({ solve: false, save: false });
     this.hooks.overlay();
   }
@@ -96,9 +152,11 @@ export class Editor {
     svg.addEventListener('pointerdown', (e) => this.onDown(e));
     svg.addEventListener('pointermove', (e) => this.onMove(e));
     window.addEventListener('pointerup', (e) => this.onUp(e));
+    window.addEventListener('pointercancel', (e) => this.onCancelPointer(e));
     svg.addEventListener('dblclick', (e) => this.onDbl(e));
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
-    svg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (this.mode !== 'select') this.cancel(); });
+    // คลิกขวา = ยกเลิก (เฉพาะเมาส์) · แตะค้างบนจอสัมผัสจะเปิดเหตุการณ์นี้ด้วย จึงไม่ยกเลิกสายที่กำลังเดิน
+    svg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (this.lastPointer === 'touch' || this.lastPointer === 'pen') return; if (this.mode !== 'select') this.cancel(); });
     window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('keyup', (e) => { if (e.code === 'Space') { this.space = false; svg.classList.remove('panning'); } });
   }
@@ -106,7 +164,7 @@ export class Editor {
   // เริ่มเลื่อนกระดาน (soft = ลากจากพื้นที่ว่าง: ถือว่าเป็นการเลื่อนเมื่อขยับเกิน 3 px)
   startPan(e, soft = false) {
     const v = this.store.view;
-    this.pan = { sx: e.clientX, sy: e.clientY, vx: v.x, vy: v.y, soft, moved: !soft };
+    this.pan = { sx: e.clientX, sy: e.clientY, vx: v.x, vy: v.y, soft, moved: !soft, th: e.pointerType === 'touch' ? TOUCH_MOVE_PX : 3 };
     if (!soft) this.svg.classList.add('panning');
   }
   // เลื่อนกระดานตามจำนวนพิกเซลบนจอ
@@ -117,11 +175,112 @@ export class Editor {
   }
 
   onDown(e) {
+    this.lastPointer = e.pointerType || 'mouse';
+    if (e.pointerType === 'touch') { this.touchDown(e); return; }
+    if (e.pointerType === 'mouse') this.setTouchUI(false);
+    this.downCore(e);
+  }
+
+  // ---------- จอสัมผัส ----------
+  touchDown(e) {
+    this.setTouchUI(true);
+    this.touches.set(e.pointerId, [e.clientX, e.clientY]);
+    try { this.svg.setPointerCapture?.(e.pointerId); } catch { /* บางเบราว์เซอร์ไม่รองรับ */ }
+    if (this.touches.size >= 2) { this.startPinch(); return; }
+    if (this.pinchLock) return;
+    this.mouse = this.toWorld(e);
+    const noTerm = this.mode === 'place' || (this.mode === 'probe' && this.probe?.kind === 'clamp');
+    const term = noTerm ? null : this.pickTerm(e);
+    // โหมดวาง/เดินสาย/วัด และการแตะขั้ว: ทำตอนยกนิ้ว (ถ้าไม่ได้ลากหรือถ่างสองนิ้ว) ระหว่างนั้นลากเพื่อเลื่อนกระดานได้
+    if (this.mode !== 'select' || term) {
+      this.tap = { e, term };
+      this.startPan(e, true);
+      if (term) this.showTerm(term);
+      else if (this.hoverTerm) { this.hoverTerm = null; this.hooks.overlay(); }
+      return;
+    }
+    const tog = e.target.closest('[data-toggle]') ? null : this.nearestToggle(e);
+    if (tog) { this.grabComp(this.store.comp(tog), true, e); return; }
+    this.downCore(e);
+    if (this.drag) { this.drag.touch = true; this.drag.sx = e.clientX; this.drag.sy = e.clientY; }
+  }
+  // ไฮไลต์ขั้วที่นิ้วเลือก และบอกชื่อขั้วที่แถบสถานะ
+  showTerm(term) {
+    this.hoverTerm = term;
+    const c = this.store.comp(term.c), t = c && DEFS[c.type].terms(c.props).find((x) => x.id === term.t);
+    if (c && t) this.hooks.status(`ขั้ว ${c.label} · ${t.label}` + (this.mode === 'wire' ? ' — ยกนิ้วเพื่อต่อสายถึงขั้วนี้' : this.mode === 'select' ? ' — ยกนิ้วเพื่อเริ่มเดินสาย' : ''));
+    this.hooks.overlay();
+  }
+  startPinch() {
+    // นิ้วที่สองมา: ยกเลิกการลากย้าย/การแตะที่รออยู่ แล้วเริ่มซูม
+    if (this.drag) {
+      const moved = this.drag.moved;
+      this.drag = null;
+      if (moved) this.hooks.undo();
+    }
+    this.tap = null; this.pan = null; this.svg.classList.remove('panning');
+    if (this.mode === 'select') this.hoverTerm = null;
+    const [a, b] = [...this.touches.values()];
+    const v = this.store.view;
+    this.pinch = { d0: Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, m0: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], v0: { ...v } };
+    this.hooks.overlay();
+  }
+  updatePinch() {
+    const [a, b] = [...this.touches.values()];
+    const p = this.pinch, r = this.svg.getBoundingClientRect(), v = this.store.view;
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const z = Math.min(3, Math.max(0.25, p.v0.zoom * d / p.d0));
+    // จุดบนกระดานที่อยู่กลางสองนิ้วตอนเริ่ม ให้ตามกลางสองนิ้วไป
+    const wx = (p.m0[0] - r.left - p.v0.x) / p.v0.zoom, wy = (p.m0[1] - r.top - p.v0.y) / p.v0.zoom;
+    const mx = (a[0] + b[0]) / 2 - r.left, my = (a[1] + b[1]) / 2 - r.top;
+    v.zoom = z; v.x = mx - wx * z; v.y = my - wy * z;
+    this.hooks.view();
+  }
+  touchUp(e) {
+    this.touches.delete(e.pointerId);
+    if (this.pinch) {
+      if (this.touches.size < 2) { this.pinch = null; this.pinchLock = this.touches.size > 0; this.hooks.view(true); }
+      return true;
+    }
+    if (this.pinchLock) { if (!this.touches.size) this.pinchLock = false; return true; }
+    const tap = this.tap;
+    if (!tap) return false;
+    this.tap = null;
+    const moved = this.pan?.moved;
+    this.pan = null; this.svg.classList.remove('panning');
+    if (moved) { this.hooks.view(true); if (this.mode === 'select') this.hoverTerm = null; this.hooks.overlay(); return true; }
+    this.mouse = this.toWorld(tap.e);
+    this.downCore(tap.e, tap.term);
+    this.pan = null; // การแตะทำเสร็จตอนยกนิ้วแล้ว ไม่ต้องเลื่อนกระดานต่อ
+    if (this.mode === 'select' || this.mode === 'probe') this.hoverTerm = null;
+    this.hooks.overlay();
+    return true;
+  }
+  onCancelPointer(e) {
+    if (e.pointerType !== 'touch') { this.onUp(e); return; }
+    this.touches.delete(e.pointerId);
+    if (this.pinch && this.touches.size < 2) { this.pinch = null; this.pinchLock = this.touches.size > 0; this.hooks.view(true); }
+    if (!this.touches.size) this.pinchLock = false;
+    this.tap = null;
+    if (this.pan) { this.pan = null; this.svg.classList.remove('panning'); }
+    if (this.drag) { const moved = this.drag.moved; this.drag = null; if (moved) this.hooks.changed(); }
+  }
+  // เลือกอุปกรณ์และเตรียมลากย้าย (toggle = กดที่ก้าน/ปุ่ม: ปล่อยโดยไม่ลาก = สับ)
+  grabComp(c, toggle, e) {
+    const st = this.store;
+    st.selection = { kind: 'comp', id: c.id };
+    this.drag = { id: c.id, ox: this.mouse[0] - c.x, oy: this.mouse[1] - c.y, recorded: false, moved: false, toggle };
+    if (e?.pointerType === 'touch') { this.drag.touch = true; this.drag.sx = e.clientX; this.drag.sy = e.clientY; }
+    this.hooks.changed({ solve: false });
+  }
+
+  // term: ขั้วที่เลือกไว้แล้ว (จากการแตะด้วยนิ้ว) — ถ้าไม่ส่งมาจะดูจากจุดที่คลิก
+  downCore(e, pickedTerm) {
     const st = this.store;
     this.mouse = this.toWorld(e);
     if (e.button === 1 || this.space) { this.startPan(e); e.preventDefault(); return; }
     if (e.button !== 0) return;
-    const term = this.termFromEvent(e);
+    const term = pickedTerm !== undefined ? pickedTerm : this.termFromEvent(e);
 
     if (this.mode === 'probe') {
       const pr = this.probe;
@@ -142,7 +301,7 @@ export class Editor {
       const def = DEFS[c.type];
       if (def.din) this.reportSeat(st.lastSeat);
       st.selection = { kind: 'comp', id: c.id };
-      if (!e.shiftKey) this.cancel();
+      if (!e.shiftKey && !this.place.keep) this.cancel();
       this.hooks.changed();
       return;
     }
@@ -161,12 +320,8 @@ export class Editor {
     const wireEl = e.target.closest('[data-wire]');
     const compEl = e.target.closest('[data-comp]');
     if (compEl) {
-      const c = st.comp(compEl.dataset.comp);
-      st.selection = { kind: 'comp', id: c.id };
       // กดที่ก้านโยก/ปุ่มกด (data-toggle): ถ้าปล่อยโดยไม่ลากย้าย = สับอุปกรณ์
-      const toggle = !!e.target.closest('[data-toggle]');
-      this.drag = { id: c.id, ox: this.mouse[0] - c.x, oy: this.mouse[1] - c.y, recorded: false, moved: false, toggle };
-      this.hooks.changed({ solve: false });
+      this.grabComp(st.comp(compEl.dataset.comp), !!e.target.closest('[data-toggle]'));
     } else if (wireEl) {
       st.selection = { kind: 'wire', id: wireEl.dataset.wire };
       this.hooks.changed({ solve: false });
@@ -180,12 +335,18 @@ export class Editor {
 
   onMove(e) {
     const st = this.store;
+    if (e.pointerType === 'touch') {
+      if (!this.touches.has(e.pointerId)) return;
+      this.touches.set(e.pointerId, [e.clientX, e.clientY]);
+      if (this.pinch) { this.updatePinch(); return; }
+      if (this.pinchLock) return;
+    }
     this.mouse = this.toWorld(e);
     this.hooks.cursor(this.snapPt(this.mouse));
     if (this.pan) {
       const dx = e.clientX - this.pan.sx, dy = e.clientY - this.pan.sy;
       if (!this.pan.moved) {
-        if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
+        if (Math.abs(dx) <= this.pan.th && Math.abs(dy) <= this.pan.th) return;
         this.pan.moved = true; this.svg.classList.add('panning');
       }
       st.view.x = this.pan.vx + dx;
@@ -194,6 +355,7 @@ export class Editor {
     }
     if (this.drag) {
       const c = st.comp(this.drag.id); if (!c) return;
+      if (this.drag.touch && !this.drag.moved && Math.hypot(e.clientX - this.drag.sx, e.clientY - this.drag.sy) < TOUCH_MOVE_PX) return;
       const nx = this.mouse[0] - this.drag.ox, ny = this.mouse[1] - this.drag.oy;
       if (snap(nx) !== c.x || snap(ny) !== c.y) {
         if (!this.drag.recorded) { st.record(); this.drag.recorded = true; }
@@ -204,13 +366,15 @@ export class Editor {
       }
       return;
     }
+    if (e.pointerType === 'touch') return; // นิ้วไม่มีการชี้ค้าง: ขั้วที่เลือกแสดงตอนแตะแล้ว
     const term = this.termFromEvent(e);
     const prev = this.hoverTerm;
     this.hoverTerm = term;
     if (this.mode !== 'select' || term || prev) this.hooks.overlay();
   }
 
-  onUp() {
+  onUp(e) {
+    if (e?.pointerType === 'touch' && this.touchUp(e)) return;
     if (this.pan) {
       const moved = this.pan.moved;
       this.pan = null;

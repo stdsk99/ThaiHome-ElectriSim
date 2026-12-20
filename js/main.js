@@ -175,6 +175,7 @@ function refresh(opts = {}) {
   updateProbe();
   renderBoard(layers, store, sim, ui);
   renderOverlay(overlayLayer, store, editor);
+  renderTouchbar();
   renderProperties($('#props'), store, sim, actions);
   renderMission();
   if (tab === 'ls') renderLoadSchedule($('#ls-view'), store, sim);
@@ -196,6 +197,39 @@ function applyView() {
   viewport.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.zoom})`);
   $('#zoom').textContent = Math.round(v.zoom * 100) + '%';
 }
+
+// ---------- แถบปุ่มบนจอสัมผัส (แสดงเฉพาะเมื่อใช้นิ้ว แทนคีย์ลัด) ----------
+let touchbarHtml = null;
+function renderTouchbar() {
+  const el = $('#touchbar'); if (!el) return;
+  let html = '';
+  if (editor?.touchUI) {
+    const b = (act, label, cls = '') => `<button class="tbar-btn ${cls}" data-tbar="${act}">${label}</button>`;
+    const canRot = (type) => { const d = DEFS[type]; return d && !d.noRotate && !d.din; };
+    if (editor.mode === 'wire') html = b('back', editor.draft?.pts.length ? '↶ ถอยจุด' : '↶ ถอยจุด (ยกเลิกสาย)') + b('cancel', '✕ ยกเลิก');
+    else if (editor.mode === 'place' && editor.place) html = (canRot(editor.place.type) ? b('rotate', '⟳ หมุน') : '') + b('keep', editor.place.keep ? '✓ วางต่อ' : 'วางต่อ', editor.place.keep ? 'on' : '') + b('cancel', '✕ ยกเลิก');
+    else if (editor.mode === 'probe') html = b('cancel', '✕ เลิกวัด');
+    else if (store.selection?.kind === 'comp' && store.comp(store.selection.id)) {
+      const c = store.comp(store.selection.id);
+      html = (canRot(c.type) ? b('rotate', '⟳ หมุน') : '') + b('delete', '🗑 ลบ', 'danger');
+    } else if (store.selection?.kind === 'wire') html = b('delete', '🗑 ลบสาย', 'danger');
+  }
+  if (html === touchbarHtml) return;
+  touchbarHtml = html;
+  el.innerHTML = html;
+  el.hidden = !html;
+}
+$('#touchbar')?.addEventListener('click', (e) => {
+  const act = e.target.closest('[data-tbar]')?.dataset.tbar; if (!act) return;
+  if (act === 'back') editor.stepBack();
+  else if (act === 'cancel') { editor.cancel(); status('ยกเลิกแล้ว'); }
+  else if (act === 'keep' && editor.place) { editor.place.keep = !editor.place.keep; status(editor.place.keep ? 'วางต่อ: แตะกระดานวางได้หลายตัว กด ยกเลิก เมื่อเสร็จ' : 'วางทีละตัว'); }
+  else if (act === 'rotate') {
+    if (editor.mode === 'place' && editor.place) { editor.place.rot = (editor.place.rot + 90) % 360; renderOverlay(overlayLayer, store, editor); }
+    else if (store.selection?.kind === 'comp') actions.rotate(store.comp(store.selection.id));
+  } else if (act === 'delete') actions.deleteSelection();
+  renderTouchbar();
+});
 
 // ---------- คำสั่งที่แผง Properties และคีย์ลัดเรียกใช้ ----------
 const actions = {
@@ -266,7 +300,8 @@ function addLog(msg, kind = '') {
 // ---------- ตัวควบคุมกระดาน ----------
 const editor = new Editor(svg, store, {
   changed: (o) => refresh(o),
-  overlay: () => { updateProbe(); renderOverlay(overlayLayer, store, editor); },
+  overlay: () => { updateProbe(); renderOverlay(overlayLayer, store, editor); renderTouchbar(); },
+  touchbar: () => renderTouchbar(),
   status, toggle: (c) => actions.toggle(c), rotate: (c) => actions.rotate(c),
   deleteSelection: () => actions.deleteSelection(),
   undo: () => { if (store.undo()) { editor.cancel(); refresh(); status('ย้อนกลับ (Ctrl+Z)'); } },
