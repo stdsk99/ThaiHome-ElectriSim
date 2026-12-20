@@ -7,7 +7,9 @@ export function emptyDoc(name = 'Sandbox อิสระ', mode = 'sandbox') {
   return { app: 'ThaiHome ElectriSim', version: DOC_VERSION, name, mode, seq: 1, comps: [], wires: [] };
 }
 
-export const snap = (v) => Math.round(v / GRID) * GRID;
+// ปัดลงกริด g px (g ≤ 1 = ไม่ดูดติด ปัดเป็นพิกเซลเต็ม) · snap() = กริด 20 เดิม
+export const snapTo = (v, g = GRID) => (g > 1 ? Math.round(v / g) * g : Math.round(v));
+export const snap = (v) => snapTo(v, GRID);
 
 export class Store {
   constructor(doc) {
@@ -65,11 +67,13 @@ export class Store {
     return pre + n;
   }
 
-  addComp(type, x, y, rot = 0, preset = {}) {
+  // g = ขนาดกริดที่ใช้วาง (ค่าเริ่มต้น 20 เดิม) — ตู้ Consumer Unit ใช้ 20 เสมอ
+  addComp(type, x, y, rot = 0, preset = {}, g = GRID) {
     const def = DEFS[type];
+    if (type === 'consumer_unit') g = GRID;
     const c = {
       id: this.newId(type), type, label: this.nextLabel(type),
-      x: snap(x), y: snap(y), rot: def.noRotate || def.din ? 0 : rot,
+      x: snapTo(x, g), y: snapTo(y, g), rot: def.noRotate || def.din ? 0 : rot,
       props: { ...defaultProps(type), ...preset }, state: defaultState(type),
     };
     this.doc.comps.push(c);
@@ -92,8 +96,9 @@ export class Store {
     return w;
   }
 
-  moveComp(c, x, y) {
-    const dx = snap(x) - c.x, dy = snap(y) - c.y;
+  moveComp(c, x, y, g = GRID) {
+    if (c.type === 'consumer_unit') g = GRID;
+    const dx = snapTo(x, g) - c.x, dy = snapTo(y, g) - c.y;
     if (!dx && !dy) return false;
     c.x += dx; c.y += dy;
     if (c.type === 'consumer_unit') {

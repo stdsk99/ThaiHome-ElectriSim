@@ -450,7 +450,8 @@ export function renderOverlay(layer, store, ed) {
   if (ed.mode === 'place' && ed.place) {
     const def = DEFS[ed.place.type];
     const props = { ...ed.place.props };
-    const c = { id: '__ghost', type: ed.place.type, props, state: { ...(def.state || {}) }, x: ed.snapPt(ed.mouse)[0], y: ed.snapPt(ed.mouse)[1], rot: ed.place.rot };
+    const [gx, gy] = ed.snapPt(ed.mouse, ed.place.type);
+    const c = { id: '__ghost', type: ed.place.type, props, state: { ...(def.state || {}) }, x: gx, y: gy, rot: ed.place.rot };
     html += `<g class="ghost" transform="translate(${c.x} ${c.y}) rotate(${c.rot})">${drawShape(c, null, { usedModules: () => 0 })}</g>`;
   }
   // เครื่องมือวัด: ห่วงแคลมป์บนสาย / ปลายสายวัดแดง-ดำ

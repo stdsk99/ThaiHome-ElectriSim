@@ -4,6 +4,7 @@ import { DEFS, LOAD_KINDS, termWorld, docClock, fmtHM, MEGGER_V, INSUL_PASS_MOHM
 import { solve, changedStates, probeVoltage, insulationTest, key, TRUE_EARTH } from './solver.js';
 import { renderBoard, renderOverlay } from './render.js';
 import { Editor } from './editor.js';
+import { gridSet, loadGrid, saveGrid, GRID_SIZES } from './gridset.js';
 import { buildPalette, renderProperties } from './panels.js';
 import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
 import { MODES, newSandbox, setupMode, checkMode, modeById } from './levels.js';
@@ -12,6 +13,7 @@ import { renderLoadSchedule } from './loadschedule.js';
 const $ = (s) => document.querySelector(s);
 const store = new Store(emptyDoc());
 const saved = loadSaved();
+loadGrid(); // ตั้งค่ากริดของผู้ใช้ (เก็บในเบราว์เซอร์)
 if (saved) {
   store.replaceDoc(saved.doc);
   migrateDoc();
@@ -196,7 +198,37 @@ function applyView() {
   const v = store.view;
   viewport.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.zoom})`);
   $('#zoom').textContent = Math.round(v.zoom * 100) + '%';
+  applyGrid();
 }
+
+// ---------- กริด: ขนาด / ดูดติด / เส้นกริด (ตั้งค่าเก็บในเบราว์เซอร์ ไม่อยู่ในไฟล์งาน) ----------
+// เส้นกริดย่อย = ขนาดกริดที่เลือก · เส้นหลัก = ทุก 5 ช่อง · เส้นย่อยถี่เกินไป (< 4 px บนจอ) ซ่อนเองให้อ่านง่าย
+function applyGrid() {
+  const s = gridSet.size, L = s * 5;
+  const ps = $('#grid-s'), pl = $('#grid-l');
+  if (ps && ps.getAttribute('width') !== String(s)) {
+    ps.setAttribute('width', s); ps.setAttribute('height', s);
+    ps.querySelector('path').setAttribute('d', `M${s} 0H0V${s}`);
+    pl.setAttribute('width', L); pl.setAttribute('height', L);
+    const [r, p] = pl.children;
+    r.setAttribute('width', L); r.setAttribute('height', L);
+    p.setAttribute('d', `M${L} 0H0V${L}`);
+  }
+  ps?.querySelector('path').classList.toggle('faint', s * store.view.zoom < 4);
+  $('.grid-bg')?.classList.toggle('nogrid', !gridSet.show);
+  const sel = $('#grid-size'); if (sel && sel.value !== String(s)) sel.value = String(s);
+  const bs = $('#btn-snap');
+  if (bs) { bs.classList.toggle('active', gridSet.snap); bs.textContent = gridSet.snap ? 'ดูดติด' : 'ไม่ดูดติด'; }
+  $('#btn-gridlines')?.classList.toggle('active', gridSet.show);
+}
+function setGrid(patch, msg) {
+  Object.assign(gridSet, patch); saveGrid(); applyGrid();
+  editor.hooks.overlay();
+  if (msg) status(typeof msg === 'function' ? msg() : msg);
+}
+const gridMsg = () => gridSet.snap
+  ? `ดูดติดกริด ${gridSet.size} px (สายไฟและอุปกรณ์นอกตู้) · ในตู้ใช้กริด 20 เดิม · กด Alt ค้าง = ไม่ดูดติดชั่วคราว`
+  : 'ปิดดูดติดกริด: จุดหักมุมและอุปกรณ์นอกตู้วางตรงไหนก็ได้ (สายยังหักฉาก 90°) · กด G เพื่อเปิด'
 
 // ---------- แถบปุ่มบนจอสัมผัส (แสดงเฉพาะเมื่อใช้นิ้ว แทนคีย์ลัด) ----------
 let touchbarHtml = null;
@@ -323,6 +355,7 @@ const editor = new Editor(svg, store, {
   undo: () => { if (store.undo()) { editor.cancel(); refresh(); status('ย้อนกลับ (Ctrl+Z)'); } },
   redo: () => { if (store.redo()) { editor.cancel(); refresh(); status('ทำซ้ำ (Ctrl+Y)'); } },
   view: (save) => { applyView(); if (save) autosave(store); },
+  toggleSnap: () => setGrid({ snap: !gridSet.snap }, gridMsg),
   cursor: (p) => { $('#coords').textContent = `x ${p[0] / 20} · y ${p[1] / 20}`; },
 });
 
@@ -354,6 +387,9 @@ $('#btn-undo').addEventListener('click', () => editor.hooks.undo());
 $('#btn-redo').addEventListener('click', () => editor.hooks.redo());
 $('#btn-fit').addEventListener('click', () => { fitView(); refresh({ solve: false }); });
 $('#btn-zoom100').addEventListener('click', () => { store.view.zoom = 1; refresh({ solve: false }); });
+$('#grid-size').addEventListener('change', (e) => { const v = Number(e.target.value); e.target.blur(); if (GRID_SIZES.includes(v)) setGrid({ size: v }, gridMsg); });
+$('#btn-snap').addEventListener('click', () => setGrid({ snap: !gridSet.snap }, gridMsg));
+$('#btn-gridlines').addEventListener('click', () => setGrid({ show: !gridSet.show }, gridSet.show ? 'ซ่อนเส้นกริดแล้ว (ยังดูดติดกริดตามที่ตั้ง)' : 'แสดงเส้นกริดแล้ว'));
 
 const modeSel = $('#mode');
 modeSel.innerHTML = MODES.map((m) => `<option value="${m.id}">${m.name}</option>`).join('');

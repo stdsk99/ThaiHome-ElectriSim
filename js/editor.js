@@ -8,8 +8,11 @@
 // จอสัมผัส (เฉพาะเมื่อแตะด้วยนิ้ว ไม่กระทบเมาส์): สองนิ้วถ่าง/หุบ = ซูมและเลื่อน, แตะใกล้ขั้ว = เลือกขั้วที่ใกล้ที่สุด,
 //   แตะใกล้ก้านเบรกเกอร์/ปุ่มสวิตช์ = สับ, ต้องลากเกิน 8 px อุปกรณ์จึงย้าย, แตะค้างไม่ยกเลิกสาย,
 //   แถบปุ่มบนจอ (ถอยจุด / ยกเลิก / หมุน / ลบ / วางต่อ) แทนคีย์ลัด
+// กริด: ขนาด 5/10/20/40 และเปิด/ปิดดูดติด (G) ใช้กับจุดหักมุมสายและอุปกรณ์นอกตู้ · กด Alt ค้าง = ไม่ดูดติดชั่วคราว
+//   ตู้ Consumer Unit และเบรกเกอร์ในช่องตู้ใช้กริด 20 เดิมเสมอ · ปลายสายยังติดขั้วอุปกรณ์เหมือนเดิม
 import { DEFS, GRID, termWorld, suggestWireType, isPlugOn, BUS_MAINS } from './catalog.js';
-import { snap } from './model.js';
+import { snapTo } from './model.js';
+import { gridSet } from './gridset.js';
 
 const TOUCH_TERM_PX = 18;   // รัศมีรับแตะรอบขั้ว (พิกเซลบนจอ) เมื่อใช้นิ้ว
 const TOUCH_TOGGLE_PX = 12; // ระยะรับแตะรอบก้านเบรกเกอร์/ปุ่มสวิตช์ เมื่อใช้นิ้ว
@@ -26,6 +29,7 @@ export class Editor {
     // จอสัมผัส: นิ้วที่แตะอยู่, การถ่าง/หุบสองนิ้ว, การแตะที่รอทำตอนยกนิ้ว
     this.touches = new Map(); this.pinch = null; this.pinchLock = false; this.tap = null;
     this.lastPointer = 'mouse'; this.touchUI = false;
+    this.alt = false; // กด Alt ค้าง = ไม่ดูดติดกริดชั่วคราว
     this.bind();
   }
 
@@ -34,7 +38,12 @@ export class Editor {
     const r = this.svg.getBoundingClientRect(), v = this.store.view;
     return [(ev.clientX - r.left - v.x) / v.zoom, (ev.clientY - r.top - v.y) / v.zoom];
   }
-  snapPt(p) { return [snap(p[0]), snap(p[1])]; }
+  // ขนาดกริดที่ใช้ตอนนี้ (px): ตู้ = 20 เสมอ · สาย/อุปกรณ์นอกตู้ = ตามที่ตั้ง · ปิดดูดติดหรือกด Alt = 1 (ไม่ดูดติด)
+  gridStep(type = null, alt = this.alt) {
+    if (type === 'consumer_unit') return GRID;
+    return !gridSet.snap || alt ? 1 : gridSet.size;
+  }
+  snapPt(p, type = null) { const g = this.gridStep(type); return [snapTo(p[0], g), snapTo(p[1], g)]; }
   // บังคับให้เส้นช่วงสุดท้ายเป็นแนวนอนหรือแนวตั้ง (หักฉาก 90°)
   constrain(last, p) {
     const s = this.snapPt(p);
@@ -119,7 +128,7 @@ export class Editor {
     const t = termWorld(c, from.t);
     this.mode = 'wire';
     this.draft = { from, pts: [], type: suggestWireType(t.kind) };
-    this.hooks.status('เดินสาย: คลิกจุดหักมุมบนกริด แล้วคลิกขั้วปลายทาง · Backspace = ลบมุมล่าสุด · Esc = ยกเลิก');
+    this.hooks.status('เดินสาย: คลิกจุดหักมุมบนกริด แล้วคลิกขั้วปลายทาง · Backspace = ลบมุมล่าสุด · Esc = ยกเลิก' + (gridSet.snap ? ' · กด Alt ค้าง = ไม่ดูดติดกริด' : ' · ดูดติดกริดปิดอยู่ (G = เปิด)'));
     this.hooks.overlay();
   }
   finishWire(to) {
@@ -171,7 +180,17 @@ export class Editor {
     // คลิกขวา = ยกเลิก (เฉพาะเมาส์) · แตะค้างบนจอสัมผัสจะเปิดเหตุการณ์นี้ด้วย จึงไม่ยกเลิกสายที่กำลังเดิน
     svg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (this.lastPointer === 'touch' || this.lastPointer === 'pen') return; if (this.mode !== 'select') this.cancel(); });
     window.addEventListener('keydown', (e) => this.onKey(e));
-    window.addEventListener('keyup', (e) => { if (e.code === 'Space') { this.space = false; svg.classList.remove('panning'); } });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') { this.space = false; svg.classList.remove('panning'); }
+      if (e.key === 'Alt') this.setAlt(false);
+    });
+    window.addEventListener('blur', () => this.setAlt(false));
+  }
+
+  setAlt(on) {
+    if (this.alt === on) return;
+    this.alt = on;
+    if (this.mode === 'wire' || this.mode === 'place') this.hooks.overlay();
   }
 
   // เริ่มเลื่อนกระดาน (soft = ลากจากพื้นที่ว่าง: ถือว่าเป็นการเลื่อนเมื่อขยับเกิน 3 px)
@@ -189,6 +208,7 @@ export class Editor {
 
   onDown(e) {
     this.lastPointer = e.pointerType || 'mouse';
+    this.alt = !!e.altKey;
     if (e.pointerType === 'touch') { this.touchDown(e); return; }
     if (e.pointerType === 'mouse') this.setTouchUI(false);
     this.downCore(e);
@@ -312,9 +332,10 @@ export class Editor {
       return;
     }
     if (this.mode === 'place') {
-      const [x, y] = this.snapPt(this.mouse);
+      const g = this.gridStep(this.place.type);
+      const [x, y] = this.snapPt(this.mouse, this.place.type);
       st.record();
-      const c = st.addComp(this.place.type, x, y, this.place.rot, this.place.props);
+      const c = st.addComp(this.place.type, x, y, this.place.rot, this.place.props, g);
       const def = DEFS[c.type];
       if (def.din) this.reportSeat(st.lastSeat);
       st.selection = { kind: 'comp', id: c.id };
@@ -360,6 +381,7 @@ export class Editor {
       if (this.pinchLock) return;
     }
     this.mouse = this.toWorld(e);
+    if (e.pointerType !== 'touch' && !!e.altKey !== this.alt) { this.alt = !!e.altKey; if (this.mode !== 'select') this.hooks.overlay(); }
     this.hooks.cursor(this.snapPt(this.mouse));
     if (this.pan) {
       const dx = e.clientX - this.pan.sx, dy = e.clientY - this.pan.sy;
@@ -375,10 +397,11 @@ export class Editor {
       const c = st.comp(this.drag.id); if (!c) return;
       if (this.drag.touch && !this.drag.moved && Math.hypot(e.clientX - this.drag.sx, e.clientY - this.drag.sy) < TOUCH_MOVE_PX) return;
       const nx = this.mouse[0] - this.drag.ox, ny = this.mouse[1] - this.drag.oy;
-      if (snap(nx) !== c.x || snap(ny) !== c.y) {
+      const g = this.gridStep(c.type);
+      if (snapTo(nx, g) !== c.x || snapTo(ny, g) !== c.y) {
         if (!this.drag.recorded) { st.record(); this.drag.recorded = true; }
         if (c.parent) { delete c.parent; delete c.slot; }
-        st.moveComp(c, nx, ny);
+        st.moveComp(c, nx, ny, g);
         this.drag.moved = true;
         this.hooks.changed({ solve: false, save: false });
       }
@@ -440,6 +463,10 @@ export class Editor {
     if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
     const st = this.store;
     const ctrl = e.ctrlKey || e.metaKey;
+    // Alt ค้าง = ไม่ดูดติดกริดชั่วคราว (กันเบราว์เซอร์ย้ายโฟกัสไปเมนูเมื่อกด Alt เปล่า ๆ)
+    if (e.key === 'Alt') { e.preventDefault(); this.setAlt(true); return; }
+    // G = เปิด/ปิดการดูดติดกริด (รับทั้งแป้นอังกฤษและแป้นไทยตำแหน่งเดียวกัน)
+    if (!ctrl && !e.altKey && (e.key === 'g' || e.key === 'G' || e.code === 'KeyG')) { this.hooks.toggleSnap?.(); return; }
     if (ctrl && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) { e.preventDefault(); this.hooks.undo(); return; }
     if (ctrl && (e.key === 'y' || e.key === 'Y' || ((e.key === 'z' || e.key === 'Z') && e.shiftKey))) { e.preventDefault(); this.hooks.redo(); return; }
     if (e.code === 'Space') { e.preventDefault(); this.space = true; this.svg.classList.add('panning'); return; }
