@@ -50,7 +50,18 @@ button, select, input { font-family: inherit; font-size: 13px; }
   .zoom { display: none; }
   #clock { width: 60px; }
   .pill { padding: 4px 6px; }
+  .power-btn { min-width: 0; }
+  .topbar { gap: 6px; }
+  .tools .tb { padding: 5px 6px; }
+  .tab { padding: 8px 6px; }
+  .clock-box { gap: 3px; }
 }
+/* จอแคบกว่า 1400 px (เช่น โน้ตบุ๊ก 1366): ซ่อนชื่อโปรแกรม เหลือโลโก้ ⚡ */
+@media (max-width: 1400px) {
+  .brand b { display: none; }
+  #mode { max-width: 120px; }
+}
+.tabs { flex-shrink: 0; }
 .power-badge { position: absolute; right: 12px; top: 10px; z-index: 4; padding: 5px 12px; border-radius: 14px; font-size: 13px; font-weight: 700; color: #fff; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
 .power-badge.off { background: #7b8591; }
 .power-badge.on { background: #d0312d; }
