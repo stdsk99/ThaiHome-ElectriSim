@@ -576,7 +576,9 @@ function startMode(id, opts = {}) {
   editor.cancel(); ui.mission = null; ui.motion.clear(); ui.hl = null; ui.tut = {}; setPower(false, { quiet: true });
   fitView(); refresh();
   addLog(`เริ่ม ${modeById(id).name} (ยังไม่จ่ายไฟ)`);
-  status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)' : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
+  status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)'
+    : id === 'lv9' ? 'อ่านใบแจ้งซ่อมที่แผงด้านขวา แล้วใช้ไขควงหรือมัลติมิเตอร์หาจุดเสีย · ครั้งแรกลองกดปุ่ม "โหมดสอน"'
+      : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
 }
 
 // ---------- แผงโจทย์ (ด่าน 1–5) ----------
@@ -704,7 +706,7 @@ function renderTutorial() {
   const text = need ? need.text : st.text, target = need ? need.target : st.target;
   if (st.final) tutSeen(true);
   box.hidden = false;
-  box.innerHTML = `<div class="tut-h"><b>โหมดสอน</b><span>ขั้นที่ ${Math.min(i, TUT_STEPS.length - 2) + (st.final ? 1 : 0)} จาก ${TUT_STEPS.length - 2}</span><button class="tut-x" id="tut-close" title="ปิดโหมดสอน">✕</button></div>
+  box.innerHTML = `<div class="tut-h"><b>โหมดสอน</b><span>${i === 0 ? 'เริ่มต้น' : st.final ? 'เสร็จแล้ว' : `ขั้นที่ ${i} จาก ${TUT_STEPS.length - 2}`}</span><button class="tut-x" id="tut-close" title="ปิดโหมดสอน">✕</button></div>
     <div class="tut-t ${need ? 'need' : ''}">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div>
     ${st.btn && !need ? `<div class="btn-row"><button class="btn primary" id="tut-next">${st.btn}</button></div>` : ''}
     ${st.final ? '<div class="btn-row"><button class="btn primary" id="tut-real">เริ่มโจทย์จริง ระดับง่าย</button><button class="btn" id="tut-stay">ปิดกล่องนี้</button></div>' : ''}`;
@@ -734,9 +736,11 @@ function placeArrow() {
   const a = $('#tut-arrow');
   let x = null, y = null, r = null;
   if (tutTarget.el) {
-    const e = document.querySelector(tutTarget.el);
-    const b = e?.getBoundingClientRect();
-    if (b && b.width && b.height) r = b;
+    const seen = (b) => b && b.width && b.height && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight;
+    const b = document.querySelector(tutTarget.el)?.getBoundingClientRect();
+    // จอแคบที่พับแผงไว้: เป้าอยู่ในแผงที่ปิด → ชี้ปุ่มเปิดแผงแทน
+    const tog = (tutTarget.el.startsWith('.lv9') || tutTarget.el.startsWith('#lv9')) ? $('#tog-right')?.getBoundingClientRect() : null;
+    if (seen(b)) r = b; else if (seen(tog)) r = tog;
   } else if (tutTarget.world) {
     const v = store.view, b = svg.getBoundingClientRect();
     const sx = b.left + v.x + tutTarget.world[0] * v.zoom, sy = b.top + v.y + tutTarget.world[1] * v.zoom;

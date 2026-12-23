@@ -582,3 +582,4 @@ body.touch-ui .power-badge { top: 64px; }
 @keyframes tutBobU { 50% { transform: translateY(8px); } }
 .tut-ring circle { fill: rgba(249,115,22,.18); stroke: #f97316; animation: tutRing 1s ease-in-out infinite; }
 @keyframes tutRing { 50% { opacity: .35; } }
+.btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(.9); } /* ปุ่มหลักตอนชี้เมาส์: ตัวอักษรขาวยังอ่านได้ */
