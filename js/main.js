@@ -388,7 +388,49 @@ const editor = new Editor(svg, store, {
   cursor: (p) => { $('#coords').textContent = `x ${p[0] / 20} · y ${p[1] / 20}`; },
 });
 
-buildPalette($('#palette'), (type, preset) => editor.startPlace(type, preset));
+buildPalette($('#palette'), (type, preset) => { editor.startPlace(type, preset); if (panels.drawer()) panels.close(); });
+
+// ---------- พับ/เปิดแผงซ้าย-ขวา (จอแคบหรือจอสัมผัส) ----------
+// จอ 800 px ขึ้นไป: แผงอยู่ข้างกระดาน กดพับแล้วกระดานกว้างขึ้น (จำค่าไว้ในเบราว์เซอร์เครื่องนี้)
+// จอแคบกว่า 800 px (แท็บเล็ตแนวตั้ง): แผงเลื่อนออกมาทับกระดานชั่วคราว เริ่มต้นปิด
+// จอคอมกว้าง 1100 px ขึ้นไปที่ใช้เมาส์ ไม่มีปุ่มนี้ และแผงแสดงตามเดิมเสมอ (CSS)
+const PANEL_KEY = 'thaihome-electrisim.panels.v1';
+const panels = {
+  mq: window.matchMedia ? window.matchMedia('(max-width: 799px)') : { matches: false },
+  drawer() { return !!this.mq.matches; },
+  load() {
+    try { const v = JSON.parse(localStorage.getItem(PANEL_KEY) || '{}'); document.body.classList.toggle('hide-left', !!v.hideLeft); document.body.classList.toggle('hide-right', !!v.hideRight); } catch {}
+  },
+  save() {
+    try { localStorage.setItem(PANEL_KEY, JSON.stringify({ hideLeft: document.body.classList.contains('hide-left'), hideRight: document.body.classList.contains('hide-right') })); } catch {}
+  },
+  toggle(side) {
+    const b = document.body.classList;
+    if (this.drawer()) {
+      const open = !b.contains('show-' + side);
+      b.remove('show-left', 'show-right');
+      if (open) b.add('show-' + side);
+    } else { b.toggle('hide-' + side); this.save(); }
+    this.label();
+  },
+  close() { document.body.classList.remove('show-left', 'show-right'); this.label(); },
+  label() {
+    const b = document.body.classList, d = this.drawer();
+    const leftOpen = d ? b.contains('show-left') : !b.contains('hide-left');
+    const rightOpen = d ? b.contains('show-right') : !b.contains('hide-right');
+    const mission = !$('#mission').hidden;
+    $('#tog-left').textContent = leftOpen ? '◀' : '▶ อุปกรณ์';
+    $('#tog-left').title = leftOpen ? 'ซ่อนแถบอุปกรณ์' : 'แสดงแถบอุปกรณ์';
+    $('#tog-right').textContent = rightOpen ? '▶' : (mission ? 'โจทย์ · Properties ◀' : 'Properties ◀');
+    $('#tog-right').title = rightOpen ? 'ซ่อนแผงด้านขวา' : 'แสดงแผงโจทย์ · Properties · บันทึกเหตุการณ์';
+  },
+};
+panels.load();
+$('#tog-left').addEventListener('click', (e) => { e.currentTarget.blur(); panels.toggle('left'); });
+$('#tog-right').addEventListener('click', (e) => { e.currentTarget.blur(); panels.toggle('right'); });
+// แตะกระดานขณะแผงเลื่อนทับอยู่ = ปิดแผง
+svg.addEventListener('pointerdown', () => { if (panels.drawer() && /show-(left|right)/.test(document.body.className)) panels.close(); }, true);
+panels.mq.addEventListener?.('change', () => { panels.close(); });
 
 // ---------- แถบเครื่องมือ ----------
 $('#btn-new').addEventListener('click', () => {
@@ -443,8 +485,8 @@ function startMode(id) {
 function renderMission() {
   const el = $('#mission');
   const mode = modeById(store.doc.mode);
-  if (mode.id === 'sandbox') { el.hidden = true; return; }
-  el.hidden = false;
+  if (mode.id === 'sandbox') { el.hidden = true; panels.label(); return; }
+  el.hidden = false; panels.label();
   const m = ui.mission?.mode === mode.id ? ui.mission : null;
   const pass = m && m.results.length && m.results.every((r) => r.ok);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
