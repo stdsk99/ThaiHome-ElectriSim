@@ -83,11 +83,10 @@ export const MODES = [
   {
     id: 'lv9', name: 'ด่าน 9: หาจุดเสีย (สุ่มโจทย์)', ready: true,
     brief: [
-      'บ้านหลังนี้เดินสายครบ 4 วงจร (ไฟ H1, เต้ารับ P1 P2 ผ่านกล่องพักสาย JB1, น้ำอุ่น WH1, แอร์ AC1) แต่มีจุดเสียซ่อนอยู่ 2–3 จุด',
-      'จุดเสียอาจเป็น: จุดต่อในกล่องพักสายหลวมหรือหลุด · สายขาดข้างใน · L กับ N สลับที่เต้ารับ · สวิตช์ตัดสาย N · สายดินขาด · ฉนวนสายเสื่อม',
-      'จ่ายไฟแล้วใช้ไขควงเช็คไฟ (T) และมัลติมิเตอร์ (V) ไล่หา · หยุดจ่ายไฟหรือสับเบรกเกอร์ลงแล้วใช้มัลติมิเตอร์โหมด Ω/เสียงต่อเนื่อง และเครื่องวัดฉนวน (I)',
-      'เจอแล้วกด "ชี้จุดเสีย" แล้วคลิกสายหรืออุปกรณ์ที่เสีย ถ้าถูก โปรแกรมจะซ่อมให้ ไม่ต้องรื้อสายเอง · ชี้ผิดจะนับไว้',
-      'ครูใส่ "เลขโจทย์" เดียวกันให้ทั้งห้องได้ · หาครบแล้วกด "ตรวจคำตอบ"',
+      'คุณคือช่างไฟที่รับงานซ่อมบ้านหลังนี้ บ้านมี 4 วงจร: ไฟ H1 (สวิตช์ S1), เต้ารับ P1 P2 (ผ่านกล่องพักสาย JB1), น้ำอุ่น WH1 และแอร์ AC1',
+      'อ่านอาการใน "ใบแจ้งซ่อม" ด้านล่าง แล้วหาจุดเสียให้ครบตามตัวนับ (สายเดินไว้ครบแล้ว ไม่ต้องเดินสายใหม่)',
+      'เจอแล้วกด "ชี้จุดเสีย" แล้วคลิกสายหรืออุปกรณ์ที่เสีย ถ้าถูก โปรแกรมจะซ่อมให้ · ชี้ผิดและขอคำใบ้จะนับไว้',
+      'หาครบแล้วกด "ตรวจคำตอบ" · ครูใส่ "เลขโจทย์" เดียวกันให้ทั้งห้องได้',
     ],
   },
 ];
@@ -309,6 +308,10 @@ export function rng32(seed) { // mulberry32: ได้ลำดับสุ่�
   let a = (Number(seed) >>> 0) || 1;
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+// ชื่อวงจรสำหรับคำใบ้ (บอกวงจร ไม่บอกสาย)
+export const LV9_CIRCUITS = { light: 'วงจรแสงสว่าง (C1 → S1 → H1)', sock: 'วงจรเต้ารับ (C2 → JB1 → P1, P2)', heat: 'วงจรน้ำอุ่น (C3 → WH1)', air: 'วงจรแอร์ (C4 → AC1)' };
+// งานตรวจก่อนส่งมอบที่อยู่ในใบแจ้งซ่อมทุกโจทย์ (สายดินขาด/ฉนวนเสื่อมไม่มีอาการให้เห็น จึงอยู่ในข้อนี้)
+export const LV9_HANDOVER = 'ก่อนส่งมอบบ้าน: ตรวจว่าเต้ารับและเครื่องใช้ที่มีขา G ต่อสายดินถึงตู้ครบ และวัดฉนวนทุกวงจรได้ไม่น้อยกว่า 1 MΩ';
 export function lv9Seed(v) { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 && n <= LV9_SEED_MAX ? n : null; }
 
 function buildFaultHouse(store, seedIn) {
@@ -396,23 +399,25 @@ function buildFaultHouse(store, seedIn) {
     if (type === 'loose') {
       const term = pick(['L2', 'L3', 'N2', 'N3']), level = pick(['heavy', 'open']);
       jb.props.loose = term; jb.props.looseLevel = level;
-      add({ type, text: `จุดต่อขั้ว ${term} ในกล่องพักสาย JB1 ${level === 'open' ? 'หลุด' : 'หลวมมาก'}`, accept: { comps: [jb.id], wires: [] }, fix: { props: [{ c: jb.id, k: 'loose', v: 'none' }] } });
+      const sp = term.endsWith('2') ? 'P1' : 'P2';
+      add({ type, text: `จุดต่อขั้ว ${term} ในกล่องพักสาย JB1 ${level === 'open' ? 'หลุด' : 'หลวมมาก'}`,
+        symptom: level === 'open' ? `เต้ารับ ${sp} ใช้ไม่ได้ เสียบเครื่องแล้วไม่ทำงาน` : `ใช้เครื่องที่เสียบเต้ารับ ${sp} ไปสักพัก แล้วกล่องพักสายร้อนและมีกลิ่นไหม้`, accept: { comps: [jb.id], wires: [] }, fix: { props: [{ c: jb.id, k: 'loose', v: 'none' }] } });
     } else if (type === 'cut') {
       const opt = {
-        light: [[wS1H1, `สายจาก ${swOnN ? 'H1 ไป S1' : 'S1 ไป H1'}`], [wNH1, 'สาย N ของวงจรแสงสว่าง']],
-        sock: [[sock.P1.L, 'สาย L จาก JB1 ไป P1'], [sock.P2.N, 'สาย N จาก JB1 ไป P2']],
-        heat: [[wWhL, 'สาย L จาก C3 ไป WH1'], [wWhN, 'สาย N ของ WH1']],
-        air: [[wAcL, 'สาย L จาก C4 ไป AC1'], [wAcN, 'สาย N ของ AC1']],
+        light: [[wS1H1, `สายจาก ${swOnN ? 'H1 ไป S1' : 'S1 ไป H1'}`, 'ไฟ H1 ไม่ติด (เปิดสวิตช์ S1 แล้ว และเปลี่ยนหลอดใหม่แล้วก็ยังไม่ติด)'], [wNH1, 'สาย N ของวงจรแสงสว่าง', 'ไฟ H1 ไม่ติด (เปิดสวิตช์ S1 แล้ว และเปลี่ยนหลอดใหม่แล้วก็ยังไม่ติด)']],
+        sock: [[sock.P1.L, 'สาย L จาก JB1 ไป P1', 'เต้ารับ P1 ใช้ไม่ได้ เสียบเครื่องแล้วไม่ทำงาน'], [sock.P2.N, 'สาย N จาก JB1 ไป P2', 'เต้ารับ P2 ใช้ไม่ได้ เสียบเครื่องแล้วไม่ทำงาน']],
+        heat: [[wWhL, 'สาย L จาก C3 ไป WH1', 'เครื่องทำน้ำอุ่น WH1 ไม่ทำงาน'], [wWhN, 'สาย N ของ WH1', 'เครื่องทำน้ำอุ่น WH1 ไม่ทำงาน']],
+        air: [[wAcL, 'สาย L จาก C4 ไป AC1', 'แอร์ AC1 ไม่ทำงาน'], [wAcN, 'สาย N ของ AC1', 'แอร์ AC1 ไม่ทำงาน']],
       }[tag];
-      const [w, nm] = pick(opt);
+      const [w, nm, sym] = pick(opt);
       w.props.cut = true;
-      add({ type, text: `${nm} ขาดข้างใน`, accept: { comps: [], wires: [w.id] }, fix: { props: [{ w: w.id, k: 'cut', v: null }] } });
+      add({ type, text: `${nm} ขาดข้างใน`, symptom: sym, accept: { comps: [], wires: [w.id] }, fix: { props: [{ w: w.id, k: 'cut', v: null }] } });
     } else if (type === 'swapLN') {
       const p = pick([p1, p2]), s = sock[p.label];
       s.L.to.t = 'N'; s.N.to.t = 'L';
-      add({ type, text: `สาย L กับ N สลับกันที่เต้ารับ ${p.label}`, accept: { comps: [p.id], wires: [s.L.id, s.N.id] }, fix: { swap: { comp: p.id, L: s.L.id, N: s.N.id } } });
+      add({ type, text: `สาย L กับ N สลับกันที่เต้ารับ ${p.label}`, symptom: `เต้ารับ ${p.label} เสียบเครื่องแล้วใช้ได้ แต่ช่างที่มาดูก่อนหน้าบอกว่าเต้ารับนี้ต่อสายผิดขั้ว ขอให้ตรวจและแก้`, accept: { comps: [p.id], wires: [s.L.id, s.N.id] }, fix: { swap: { comp: p.id, L: s.L.id, N: s.N.id } } });
     } else if (type === 'swOnN') {
-      add({ type, text: 'สวิตช์ S1 ตัดสาย N แทนสาย L (หลอด H1 ยังมีไฟค้างตอนปิดสวิตช์)', accept: { comps: [s1.id], wires: lightWires.map((w) => w.id) },
+      add({ type, text: 'สวิตช์ S1 ตัดสาย N แทนสาย L (หลอด H1 ยังมีไฟค้างตอนปิดสวิตช์)', symptom: 'ไฟ H1 เปิด-ปิดได้ปกติ แต่ปิดสวิตช์ S1 แล้วขึ้นไปเปลี่ยนหลอด H1 ยังโดนไฟดูด', accept: { comps: [s1.id], wires: lightWires.map((w) => w.id) },
         fix: { rewire: { remove: lightWires.map((w) => w.id), add: [
           { from: { c: c1.id, t: 'L_out' }, to: { c: s1.id, t: 'L_in' }, props: { type: 'L', ...L15 } },
           { from: { c: s1.id, t: 'L_out' }, to: { c: h1.id, t: 'L' }, props: { type: 'SWG', size: 1.5, length: 3 } },
@@ -427,8 +432,29 @@ function buildFaultHouse(store, seedIn) {
       w.props.insul = 0.05;
       add({ type, text: `${nm} ฉนวนเสื่อมมาก (0.05 MΩ)`, accept: { comps: [], wires: [w.id] }, fix: { props: [{ w: w.id, k: 'insul', v: null }] } });
     }
+    const last = faults[faults.length - 1];
+    if (last && !last.circuit) last.circuit = tag; // วงจรที่จุดเสียอยู่ (ใช้ทำคำใบ้)
   }
-  store.doc.lv9 = { seed, faults, found: [], wrong: 0 };
+  store.doc.lv9 = { seed, faults, found: [], wrong: 0, hints: 0, hinted: [] };
+}
+
+// โจทย์ด่าน 9 ที่สร้างก่อนมีใบแจ้งซ่อม: สร้างโจทย์เลขเดิมใหม่ แล้วคัดอาการและวงจรมาใส่ (เลขเดิม = จุดเสียเดิม) · คืน true ถ้าเติมได้
+export function lv9Upgrade(doc, StoreCls) {
+  const L = doc?.lv9;
+  if (!L || !Array.isArray(L.faults) || L.faults.every((f) => f.circuit)) return false;
+  const s = new StoreCls(emptyDoc()); buildFaultHouse(s, L.seed);
+  const fresh = s.doc.lv9.faults;
+  if (fresh.length !== L.faults.length || fresh.some((f, i) => f.type !== L.faults[i].type || f.text !== L.faults[i].text)) return false;
+  L.faults.forEach((f, i) => { f.circuit = fresh[i].circuit; if (fresh[i].symptom) f.symptom = fresh[i].symptom; });
+  L.hints ??= 0; L.hinted ??= [];
+  return true;
+}
+
+// ขอคำใบ้: จุดเสียที่ยังไม่เจอและยังไม่เคยใบ้ (ผู้เรียก นับ hints และเก็บ hinted เอง) · null = ไม่มีคำใบ้ใหม่
+export function lv9NextHint(doc) {
+  const L = doc.lv9; if (!L) return null;
+  const hinted = L.hinted || [];
+  return L.faults.find((f) => !L.found.includes(f.id) && !hinted.includes(f.id) && f.circuit) || null;
 }
 
 // ชี้จุดเสีย: target = { wire } หรือ { comp } → คืนจุดเสียที่ตรง (ยังไม่เจอ) หรือ null
@@ -672,7 +698,7 @@ const CHECKS = {
     const insOK = cbs.length > 0 && cbs.every((c) => insulationTest(dead.d, dead.r.states, key(c.id, 'L_out'), key(cu.id, 'G1')).R >= INSUL_PASS_MOHM * 1e6);
     const cool = jbs.every((j) => !on.comps[j.id]?.joint?.heat && (on.comps[j.id]?.joint?.P || 0) < 1);
     return [
-      item(`ชี้จุดเสียเจอครบ ${f}/${n} จุด (ชี้ผิด ${Number(L.wrong) || 0} ครั้ง)`, f === n, 'ใช้เครื่องมือวัดไล่หา แล้วกด "ชี้จุดเสีย" และคลิกสายหรืออุปกรณ์ที่เสีย'),
+      item(`ชี้จุดเสียเจอครบ ${f}/${n} จุด (ชี้ผิด ${Number(L.wrong) || 0} ครั้ง · ขอคำใบ้ ${Number(L.hints) || 0} ครั้ง)`, f === n, 'ใช้เครื่องมือวัดไล่หา แล้วกด "ชี้จุดเสีย" และคลิกสายหรืออุปกรณ์ที่เสีย'),
       item('หลอด H1 เปิด-ปิดได้ด้วย S1 และปิดแล้วไม่มีไฟค้างที่หลอด (สวิตช์ตัดสาย L)', lampOK, 'ปิดสวิตช์แล้วใช้ไขควงแตะขั้วหลอด ถ้ายังติด สวิตช์อาจอยู่ฝั่ง N'),
       item('เต้ารับ P1 และ P2 มีไฟถูกขั้ว จ่ายเครื่อง 1000 W ได้ และแรงดันตกไม่เกิน 5%', sockOK, 'ไขควงต้องติดที่ขั้ว L และไม่ติดที่ขั้ว N'),
       item('เครื่องทำน้ำอุ่น WH1 และแอร์ AC1 ทำงาน', loadsOK, 'ไล่วัดแรงดันจากเบรกเกอร์ไปถึงเครื่อง'),

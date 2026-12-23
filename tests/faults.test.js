@@ -114,3 +114,36 @@ test('ด่าน 9: จุดเสียแต่ละชนิดหาไ�
     assert.ok(insulationTest(d, solve(d, { dead: true }).states, key(w.from.c, w.from.t), key(cu.id, 'G1')).R < 1e6);
   }
 });
+
+test('ด่าน 9 ใบแจ้งซ่อม: อาการตรงกับที่โปรแกรมแสดงจริง และคำใบ้บอกวงจร (200 เลข)', async () => {
+  const { lv9NextHint, LV9_CIRCUITS } = await import('../js/levels.js');
+  for (let seed = 1; seed <= 200; seed++) {
+    const d = level('lv9', { seed }).doc;
+    const by2 = (l) => by(d, l);
+    const r = solve(d);
+    const syms = d.lv9.faults.map((f) => f.symptom).filter(Boolean);
+    assert.equal(r.events.length, 0, 'ไม่มีทริปตอนเริ่ม ' + seed);
+    const broken = { H1: 'ไฟ H1 ไม่ติด', P1: 'เต้ารับ P1 ใช้ไม่ได้', P2: 'เต้ารับ P2 ใช้ไม่ได้', WH1: 'เครื่องทำน้ำอุ่น WH1 ไม่ทำงาน', AC1: 'แอร์ AC1 ไม่ทำงาน' };
+    for (const [l, t] of Object.entries(broken)) assert.equal(!!r.comps[by2(l).id]?.on, !syms.some((x) => x.startsWith(t)), `${seed} ${l}`);
+    assert.equal(!!r.comps[by2('JB1').id]?.joint?.heat, syms.some((x) => x.includes('กลิ่นไหม้')), seed + ' ร้อน');
+    for (const f of d.lv9.faults) {
+      assert.ok(LV9_CIRCUITS[f.circuit], seed + ' วงจรของ ' + f.type);
+      if (f.symptom) assert.ok(!f.symptom.includes(f.text), 'อาการไม่บอกตำแหน่งตรง ๆ');
+    }
+    assert.equal(lv9NextHint(d)?.id, d.lv9.faults[0].id);
+  }
+});
+
+test('ด่าน 9 ที่ทำค้างไว้ก่อนมีใบแจ้งซ่อม: เติมอาการและวงจรจากเลขโจทย์เดิม', async () => {
+  const { lv9Upgrade } = await import('../js/levels.js');
+  for (const seed of [8363, 42, 7]) {
+    const d = level('lv9', { seed }).doc, want = JSON.parse(JSON.stringify(d.lv9));
+    for (const f of d.lv9.faults) { delete f.symptom; delete f.circuit; }
+    delete d.lv9.hints; delete d.lv9.hinted;
+    assert.equal(lv9Upgrade(d, Store), true);
+    assert.deepEqual(d.lv9, want, 'ได้ข้อมูลเหมือนโจทย์ใหม่ ' + seed);
+    assert.equal(lv9Upgrade(d, Store), false, 'เติมแล้วไม่ทำซ้ำ');
+  }
+  const d = level('lv9', { seed: 5 }).doc; d.lv9.faults[0].text = 'อื่น'; delete d.lv9.faults[0].circuit;
+  assert.equal(lv9Upgrade(d, Store), false, 'ข้อมูลไม่ตรงโจทย์เดิม: ไม่เติม');
+});
