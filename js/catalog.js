@@ -21,6 +21,12 @@ export const MEGGER_V = 500;                         // เครื่องว
 export const INSUL_PASS_MOHM = 1;                    // ผ่านเมื่อ ≥ 1 MΩ (อ้าง IEC 60364-6 สำหรับวงจรแรงดันต่ำ ≤ 500 V)
 export const INSUL_GOOD_MOHM = 200;                  // ฉนวนดี: เครื่องอ่านได้มากกว่า 200 MΩ
 export const EARTH_PASS_OHM = 5;                     // หลักดินผ่านเมื่อ ≤ 5 Ω (ตามที่เอกสารสอนอ้าง วสท.)
+export const TESTER_V = 70;                           // ไขควงเช็คไฟ: หลอดนีออนติดเมื่อจุดที่แตะมีแรงดันเทียบดินเกินราว 70 V (ค่าที่ตั้งเองเพื่อการเรียน)
+export const BEEP_OHM = 10;                          // มัลติมิเตอร์โหมดเสียงต่อเนื่อง: ดังเมื่อความต้านทาน ≤ 10 Ω (ค่าที่ตั้งเองเพื่อการเรียน)
+export const MOTION_HOLD = 10;                       // เซนเซอร์จับความเคลื่อนไหว: เปิดค้างหลังตรวจพบ 10 วินาที (ตั้งได้ 5–60)
+export const TOOL_NOTE =
+  'ค่าที่ตั้งเองเพื่อการเรียน: ไขควงเช็คไฟติดเมื่อแรงดันเทียบดินเกินราว 70 V · มัลติมิเตอร์ดังปี๊บเมื่อ ≤ 10 Ω · ' +
+  'ความต้านทานหลอดและเครื่องใช้คิดจากกำลังไฟตอนทำงาน (ของจริงตอนเย็นจะต่ำกว่านี้)';
 export const DEFAULT_CLOCK = 12 * 60;                // นาฬิกาจำลองเริ่มต้น 12:00 (ไฟล์เก่าที่ยังไม่มีนาฬิกา)
 export const TEST_NOTE =
   'เกณฑ์ในโปรแกรม: ฉนวนผ่านเมื่อ ≥ 1 MΩ ที่ 500 V (อ้าง IEC 60364-6) · หลักดินผ่านเมื่อ ≤ 5 Ω (ตามเอกสารสอนที่อ้าง วสท.) ' +
@@ -382,6 +388,18 @@ export const DEFS = {
     box: () => box(60, 60), terms: () => TIMED_TERMS,
     links: timedLinks, loads: () => [], timed: true,
   },
+  motion_sw: {
+    name: 'เซนเซอร์จับความเคลื่อนไหว (Motion Sensor)', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'MS',
+    props: {
+      hold: { label: 'เปิดค้างหลังตรวจพบ (วินาที)', type: 'select', options: opts([5, 10, 20, 30, 60]), default: MOTION_HOLD },
+      dark: { label: 'ทำงานเฉพาะตอนมืด', type: 'select', options: [{ value: 'no', label: 'ไม่ (ทำงานทั้งวัน)' }, { value: 'yes', label: 'ใช่ (ใช้นาฬิกาจำลอง)' }], default: 'no' },
+      on: { label: 'มืดตั้งแต่ (เวลา)', type: 'time', default: '18:30', show: (p) => p.dark === 'yes' },
+      off: { label: 'สว่างตั้งแต่ (เวลา)', type: 'time', default: '06:00', show: (p) => p.dark === 'yes' },
+    },
+    state: {},
+    box: () => box(60, 60), terms: () => TIMED_TERMS,
+    links: timedLinks, loads: () => [], timed: true, motion: true, toggle: 'motion',
+  },
   socket: {
     name: 'เต้ารับมีกราวด์ 3 ขา', group: 'ควบคุม & โหลดปลายทาง', din: 0, prefix: 'P',
     props: {
@@ -469,6 +487,8 @@ const TIMED_TERMS = [
 // หน้าสัมผัสปิดเมื่อ: ถึงเวลาเปิด และวงจรในตัวมีไฟเลี้ยง (L เข้า + N) — solver ตัดสินว่ามีไฟเลี้ยงไหมใน ctx.enabled
 export function timedClosed(c, ctx) {
   if (ctx?.allOn) return true;
+  // เซนเซอร์จับความเคลื่อนไหว: ต่อเมื่อมีไฟเลี้ยง + กำลังตรวจพบคน (ctx.motion) + (ถ้าตั้งไว้) อยู่ในช่วงมืด
+  if (DEFS[c.type]?.motion) return !!ctx?.enabled?.has(c.id) && !!ctx?.motion?.has(c.id) && (c.props.dark !== 'yes' || inWindow(ctx.clock ?? DEFAULT_CLOCK, c.props.on, c.props.off));
   return !!ctx?.enabled?.has(c.id) && inWindow(ctx.clock ?? DEFAULT_CLOCK, c.props.on, c.props.off);
 }
 function timedLinks(c, ctx) { return timedClosed(c, ctx) ? [['L_in', 'L_out']] : []; }
@@ -565,6 +585,7 @@ export const PALETTE = [
   { type: 'dimmer', label: 'ตัวปรับรอบพัดลม', preset: { kind: 'fan' }, sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'ต่อแทนสวิตช์ 1 ทาง ปรับรอบพัดลมระดับ 1–5' },
   { type: 'photo_sw', sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'เปิดไฟเมื่อมืด ปิดเมื่อสว่าง (ใช้เวลาจากนาฬิกาจำลองบนแถบเครื่องมือ) ต้องต่อ N ด้วย' },
   { type: 'timer_sw', sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'เปิด-ปิดตามเวลาที่ตั้ง (ใช้เวลาจากนาฬิกาจำลองบนแถบเครื่องมือ) ต้องต่อ N ด้วย' },
+  { type: 'motion_sw', sub: 'ปรับระดับและควบคุมอัตโนมัติ', tip: 'คลิกที่เซนเซอร์บนกระดาน = มีคนเดินผ่าน ไฟติดแล้วดับเองตามเวลาที่ตั้ง ต้องต่อ N ด้วย' },
   { type: 'socket', sub: 'เต้ารับและเครื่องใช้' }, { type: 'lamp', sub: 'เต้ารับและเครื่องใช้' }, { type: 'fan', sub: 'เต้ารับและเครื่องใช้' },
   { type: 'load', label: 'แอร์', preset: { kind: 'air', W: 1200, PF: 0.9 }, sub: 'เต้ารับและเครื่องใช้' },
   { type: 'load', label: 'เครื่องทำน้ำอุ่น', preset: { kind: 'heater', W: 4500, PF: 1 }, sub: 'เต้ารับและเครื่องใช้' },

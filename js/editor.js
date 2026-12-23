@@ -33,7 +33,8 @@ export class Editor {
     this.mouse = [0, 0];
     this.draft = null; this.place = null; this.drag = null; this.pan = null;
     this.space = false; this.hoverTerm = null;
-    this.probe = null; // เครื่องมือวัด { kind: 'clamp' | 'volt' | 'insul' | 'earth', wire, at, a, b, rod }
+    this.mmMode = 'V'; // โหมดมัลติมิเตอร์: 'V' | 'R' (โอห์ม) | 'beep' (เสียงต่อเนื่อง) — จำไว้ระหว่างการวัด
+    this.probe = null; // เครื่องมือวัด { kind: 'clamp' | 'volt' | 'insul' | 'earth' | 'tester', wire, at, a, b, rod }
     // จอสัมผัส: นิ้วที่แตะอยู่, การถ่าง/หุบสองนิ้ว, การแตะที่รอทำตอนยกนิ้ว
     this.touches = new Map(); this.pinch = null; this.pinchLock = false; this.tap = null;
     this.lastPointer = 'mouse'; this.touchUI = false;
@@ -352,9 +353,11 @@ export class Editor {
     this.svg.classList.add('probing');
     this.hooks.status({
       clamp: 'แคลมป์มิเตอร์: คลิกที่สายไฟเพื่ออ่านกระแส · Esc = เลิกวัด',
-      volt: 'โวลต์มิเตอร์: คลิกขั้วแรก (สายวัดสีแดง) แล้วคลิกขั้วที่สอง (สายวัดสีดำ) · หลักดินใช้เป็นจุดอ้างอิงดินได้ · Esc = เลิกวัด',
+      volt: 'มัลติมิเตอร์: คลิกขั้วแรก (สายวัดสีแดง) แล้วคลิกขั้วที่สอง (สายวัดสีดำ) · เลือก V / Ω / เสียงต่อเนื่องในกล่องผลวัด · หลักดินใช้เป็นจุดอ้างอิงดินได้ · Esc = เลิกวัด',
       insul: 'เครื่องวัดฉนวน 500 V: สับเบรกเกอร์ลงก่อน แล้วคลิกขั้วที่ 1 (LINE) และขั้วที่ 2 (EARTH) · Esc = เลิกวัด',
       earth: 'เครื่องวัดดิน: คลิกที่หลักดินเพื่ออ่านค่าความต้านทานดิน · Esc = เลิกวัด',
+      tester: 'ไขควงเช็คไฟ: แตะขั้วที่ต้องการดูว่ามีไฟไหม (หลอดที่ด้ามติด = มีไฟ) · Esc = เลิกใช้',
+      point: 'ชี้จุดเสีย: คลิกสายหรืออุปกรณ์ที่คิดว่าเสีย ถ้าถูกโปรแกรมจะซ่อมให้ · Esc = เลิกชี้',
     }[kind]);
     this.hooks.changed({ solve: false, save: false });
   }
@@ -432,7 +435,7 @@ export class Editor {
       const h = this.hitHandle(e, TOUCH_HANDLE_PX);
       if (h) { this.beginWireEdit(h.w, h.kind, e, h); return; }
     }
-    const noTerm = this.mode === 'place' || (this.mode === 'probe' && this.probe?.kind === 'clamp');
+    const noTerm = this.mode === 'place' || (this.mode === 'probe' && (this.probe?.kind === 'clamp' || this.probe?.kind === 'point'));
     const term = noTerm ? null : this.pickTerm(e);
     // แตะใกล้สายที่เลือก (ไม่ใช่ขั้ว) = จับช่วงสาย
     if (this.mode === 'select' && !term && !e.target.closest?.('[data-comp],[data-wire]')) {
@@ -541,6 +544,12 @@ export class Editor {
       const pr = this.probe;
       const wireEl = e.target.closest('[data-wire]');
       if (pr.kind === 'clamp' && wireEl) { pr.wire = wireEl.dataset.wire; pr.at = [...this.mouse]; }
+      else if (pr.kind === 'tester' && term) pr.a = term;
+      else if (pr.kind === 'point' && (wireEl || term || e.target.closest('[data-comp]'))) {
+        const t = wireEl ? { wire: wireEl.dataset.wire } : { comp: term ? term.c : e.target.closest('[data-comp]').dataset.comp };
+        this.hooks.pointFault?.(t);
+        return;
+      }
       else if ((pr.kind === 'volt' || pr.kind === 'insul') && term) {
         if (!pr.a || pr.b) { pr.a = term; pr.b = null; } else pr.b = term;
       } else if (pr.kind === 'earth' && (term || e.target.closest('[data-comp]'))) {
@@ -737,6 +746,7 @@ export class Editor {
     if (!ctrl && (e.key === 'v' || e.key === 'V')) { if (this.mode === 'probe' && this.probe.kind === 'volt') this.cancel(); else this.startProbe('volt'); return; }
     if (!ctrl && (e.key === 'i' || e.key === 'I')) { if (this.mode === 'probe' && this.probe.kind === 'insul') this.cancel(); else this.startProbe('insul'); return; }
     if (!ctrl && (e.key === 'e' || e.key === 'E')) { if (this.mode === 'probe' && this.probe.kind === 'earth') this.cancel(); else this.startProbe('earth'); return; }
+    if (!ctrl && !e.altKey && (e.key === 't' || e.key === 'T' || e.code === 'KeyT')) { if (this.mode === 'probe' && this.probe.kind === 'tester') this.cancel(); else this.startProbe('tester'); return; }
     if (e.key === 'r' || e.key === 'R') {
       if (this.mode === 'place') { this.place.rot = (this.place.rot + 90) % 360; this.hooks.overlay(); return; }
       if (st.selection?.kind === 'comp') this.hooks.rotate(st.comp(st.selection.id));

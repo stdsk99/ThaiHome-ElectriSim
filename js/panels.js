@@ -66,7 +66,8 @@ function compPanel(el, store, c, sim, act) {
   if (c.type === 'meter') status = s.blown ? '<span class="badge warn">ฟิวส์การไฟฟ้าขาด</span>' : sim?.hasSource ? '<span class="badge ok">จ่ายไฟ</span>' : '';
   if (def.loads({ ...c, state: s }).length || def.faults) status += info.on ? ` <span class="badge ok">ทำงาน ${fmtA(info.I)} A</span>` : ' <span class="badge off">ไม่ได้รับไฟ</span>';
 
-  const propsHtml = Object.entries(def.props).filter(([, spec]) => !spec.show || spec.show(c.props)).map(([k, spec]) => field(spec.label, inputFor(k, spec, c.props[k]))).join('');
+  const hideK = store.doc.mode === 'lv9' && c.type === 'jbox' ? ['loose', 'looseLevel'] : []; // ด่านหาจุดเสีย: ซ่อนค่าตั้งโจทย์
+  const propsHtml = Object.entries(def.props).filter(([k, spec]) => !hideK.includes(k) && (!spec.show || spec.show(c.props))).map(([k, spec]) => field(spec.label, inputFor(k, spec, c.props[k]))).join('');
   const din = def.din ? `<div class="note">อุปกรณ์ราง DIN ขนาด ${def.din} โมดูล${c.parent ? ` · อยู่ในตู้ ${esc(store.comp(c.parent)?.label)} ช่อง ${c.slot + 1}–${c.slot + def.din}` : ' · ลากไปวางบนแถบรางในตู้เพื่อติดตั้ง'}</div>` : '';
   const bus = info.bus;
   const busRow = bus ? `<div class="kv"><span>บัสบาร์ L</span><b>${bus.fed ? (bus.live ? 'มีไฟ' : 'ไม่มีไฟ') : (c.props.rcdSlot === 'yes' ? 'ยังไม่มีเมนกันดูดในช่องเมนกันดูด' : 'ยังไม่มีเมนในช่องเมน')} · ${fmtA(bus.I)} / ${bus.rating} A · ลูกย่อยแบบเสียบ ${bus.feeds.length} ตัว</b></div>` : '';
@@ -84,11 +85,12 @@ function compPanel(el, store, c, sim, act) {
       <div class="note">ต่อแทนสวิตช์ 1 ทาง: L เข้า จากเบรกเกอร์ · L ออก ไปขั้ว L ของ${c.props.kind === 'fan' ? 'พัดลม' : 'หลอดไฟ'} · ระดับ 0/ปิด = ตัดวงจร</div>
       <div class="note small-note">* ${esc(DIMMER_NOTE)}</div>`;
   }
-  if (def.timed) extra = `<div class="note">${c.type === 'photo_sw' ? 'สวิตช์แสงแดดจำลองความมืด/สว่างจากนาฬิกาบนแถบเครื่องมือ' : 'สวิตช์ตั้งเวลาเปิด-ปิดตามนาฬิกาบนแถบเครื่องมือ'} · ต่อ L เข้า จากเบรกเกอร์, N จากสาย N (เลี้ยงวงจรในตัว), L ออก ไปโหลด · ไม่ต่อ N จะไม่ทำงาน</div>`;
+  if (def.motion) extra = `<div class="note">เซนเซอร์จับความเคลื่อนไหว: คลิกที่เลนส์บนกระดาน (หรือปุ่มด้านล่าง) = มีคนเดินผ่าน หน้าสัมผัสต่อแล้วตัดเองเมื่อครบเวลาที่ตั้ง (นับเป็นวินาทีจริง) · ${c.props.dark === 'yes' ? `ทำงานเฉพาะตอนมืด ${esc(c.props.on)}–${esc(c.props.off)} ตามนาฬิกาจำลอง` : 'ทำงานทั้งวัน'} · ต่อ L เข้า จากเบรกเกอร์, N จากสาย N (เลี้ยงวงจรในตัว), L ออก ไปโหลด · ไม่ต่อ N จะไม่ทำงาน · การตรวจพบคนไม่บันทึกในไฟล์</div>`;
+  else if (def.timed) extra = `<div class="note">${c.type === 'photo_sw' ? 'สวิตช์แสงแดดจำลองความมืด/สว่างจากนาฬิกาบนแถบเครื่องมือ' : 'สวิตช์ตั้งเวลาเปิด-ปิดตามนาฬิกาบนแถบเครื่องมือ'} · ต่อ L เข้า จากเบรกเกอร์, N จากสาย N (เลี้ยงวงจรในตัว), L ออก ไปโหลด · ไม่ต่อ N จะไม่ทำงาน</div>`;
   if (c.type === 'jbox') {
     const j = info.joint;
-    extra = (j && j.term ? `<div class="kv"><span>จุดต่อขั้ว ${esc(j.term)}</span><b class="${j.heat === 'hot' ? 'bad-txt' : j.heat === 'warm' ? 'warn-txt2' : ''}">${j.level === 'open' ? 'หลุด ไม่มีกระแสผ่าน' : `${JOINT_R[j.level]} Ω · ${fmtA(j.I)} A · ร้อน ${j.P.toFixed(1)} W · แรงดันตก ${j.Vd.toFixed(1)} V`}</b></div>` : '')
-      + `<div class="note">ขั้วในแถวเดียวกันต่อถึงกัน (L1–L4, N1–N4, G1–G4) · ใช้พักสายแยกไปหลายจุด · ตั้ง "ขั้วที่ต่อหลวม" เพื่อตั้งโจทย์: จุดต่อหลวมทำให้เกิดความร้อน (I²R) และแรงดันปลายทางตก โดยเบรกเกอร์ไม่ตัด</div>
+    extra = (j && j.term && !hideK.length ? `<div class="kv"><span>จุดต่อขั้ว ${esc(j.term)}</span><b class="${j.heat === 'hot' ? 'bad-txt' : j.heat === 'warm' ? 'warn-txt2' : ''}">${j.level === 'open' ? 'หลุด ไม่มีกระแสผ่าน' : `${JOINT_R[j.level]} Ω · ${fmtA(j.I)} A · ร้อน ${j.P.toFixed(1)} W · แรงดันตก ${j.Vd.toFixed(1)} V`}</b></div>` : '')
+      + `<div class="note">ขั้วในแถวเดียวกันต่อถึงกัน (L1–L4, N1–N4, G1–G4) · ใช้พักสายแยกไปหลายจุด · ${hideK.length ? 'ด่านหาจุดเสีย: ไม่บอกว่าขั้วไหนหลวม ใช้มัลติมิเตอร์โหมด Ω หรือสังเกตความร้อนเมื่อมีโหลด' : 'ตั้ง "ขั้วที่ต่อหลวม" เพื่อตั้งโจทย์'}: จุดต่อหลวมทำให้เกิดความร้อน (I²R) และแรงดันปลายทางตก โดยเบรกเกอร์ไม่ตัด</div>
       <div class="note small-note">* ${esc(TEST_NOTE)}</div>`;
   }
   if (c.type === 'fan' && info.on && info.scale !== undefined) extra = `<div class="kv"><span>รอบพัดลม (จากตัวปรับรอบ)</span><b>${Math.round(info.scale * 100)}%</b></div>`;
@@ -97,6 +99,7 @@ function compPanel(el, store, c, sim, act) {
   let ctrl = '';
   if (def.toggle === 'onoff') ctrl += `<button data-act="toggle" class="btn ${s.on ? '' : 'primary'}">${s.on ? 'สับลง (OFF)' : s.tripped ? 'รีเซ็ต / สับขึ้น (ON)' : 'สับขึ้น (ON)'}</button>`;
   if (def.toggle === 'pos2') ctrl += `<button data-act="toggle" class="btn">โยกไปตำแหน่ง ${s.pos === 2 ? 1 : 2}</button>`;
+  if (def.toggle === 'motion') ctrl += `<button data-act="toggle" class="btn primary">จำลองคนเดินผ่าน</button>`;
   if (def.toggle === 'pos4') ctrl += `<button data-act="toggle" class="btn">สลับเป็นท่า${s.pos === 'cross' ? 'ตรง' : 'ไขว้'}</button>`;
   if (c.type === 'meter' && s.blown) ctrl += `<button data-act="resetMeter" class="btn primary">เปลี่ยนฟิวส์ / รีเซ็ตมิเตอร์</button>`;
   let faults = '';
@@ -154,6 +157,7 @@ function wirePanel(el, store, w, sim, act) {
   const a = store.comp(w.from.c), b = store.comp(w.to.c);
   const ta = termWorld(a, w.from.t), tb = termWorld(b, w.to.t);
   const iz = WIRE_IZ[w.props.size];
+  const hidden = store.doc.mode === 'lv9'; // ด่านหาจุดเสีย: ไม่บอกความผิดปกติที่ซ่อนไว้
   el.innerHTML = `<div class="p-head"><div class="p-type">สายไฟ</div>
       ${st.live ? '<span class="badge live">มีไฟ (L)</span>' : st.neutral ? '<span class="badge">นิวทรัล</span>' : '<span class="badge off">ไม่มีไฟ</span>'}
       ${st.I > 0 ? `<span class="badge ${st.heat === 'hot' ? 'warn' : 'ok'}">${fmtA(st.I)} A</span>` : ''}</div>
@@ -161,7 +165,8 @@ function wirePanel(el, store, w, sim, act) {
     ${field('ชนิด / สี', `<select data-w="type">${Object.entries(WIRE_TYPES).map(([k, v]) => `<option value="${k}" ${k === w.props.type ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
     ${field('ขนาดสาย (mm²)', `<select data-w="size">${WIRE_SIZES.map((v) => `<option value="${v}" ${Number(w.props.size) === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
     ${field('ความยาวสาย (m)', `<input data-w="length" type="number" min="0.1" max="500" step="0.5" value="${esc(w.props.length)}">`)}
-    ${field('ฉนวนสาย (ใช้ตั้งโจทย์)', `<select data-w="insul">${[[0, 'ปกติ (วัดได้ > 200 MΩ)'], [0.5, 'เสื่อม (0.5 MΩ)'], [0.05, 'เสื่อมมาก (0.05 MΩ)']].map(([v, l]) => `<option value="${v}" ${(Number(w.props.insul) || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${hidden ? '<div class="note">ด่านหาจุดเสีย: สภาพฉนวนและสายขาดในถูกซ่อนไว้ ใช้เครื่องมือวัดหาเอง แล้วกด "ชี้จุดเสีย" ที่แผงโจทย์</div>' : `${field('ฉนวนสาย (ใช้ตั้งโจทย์)', `<select data-w="insul">${[[0, 'ปกติ (วัดได้ > 200 MΩ)'], [0.5, 'เสื่อม (0.5 MΩ)'], [0.05, 'เสื่อมมาก (0.05 MΩ)']].map(([v, l]) => `<option value="${v}" ${(Number(w.props.insul) || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${field('สภาพสาย (ใช้ตั้งโจทย์)', `<select data-w="cut"><option value="0" ${w.props.cut ? '' : 'selected'}>ปกติ</option><option value="1" ${w.props.cut ? 'selected' : ''}>ขาดใน (ภายนอกดูปกติ)</option></select>`)}`}
     <div class="sec-title">ค่าที่คำนวณได้</div>
     <div class="kv"><span>กระแสในสาย (แคลมป์)</span><b>${fmtA(st.I || 0)} A</b></div>
     <div class="kv"><span>ความต้านทานสาย</span><b>${(st.R || 0).toFixed(3)} Ω</b></div>
@@ -169,13 +174,15 @@ function wirePanel(el, store, w, sim, act) {
     <div class="kv"><span>ใช้ไปของพิกัด Iz</span><b class="${st.heat === 'hot' ? 'bad-txt' : st.heat === 'warm' ? 'warn-txt2' : ''}">${((st.ratio || 0) * 100).toFixed(0)} %</b></div>
     <div class="kv"><span>อุณหภูมิสายโดยประมาณ</span><b class="${st.heat === 'hot' ? 'bad-txt' : ''}">${(st.temp || 40).toFixed(0)} °C</b></div>
     <div class="note">Iz ≈ ${iz ? `${iz} A (ตาราง 5-20 กลุ่ม 2)` : '-'} <span class="star" title="${esc(IZ_NOTE)}">*</span> · ฉนวน PVC ทนได้ 70°C</div>
-    ${Number(w.props.insul) > 0 ? `<div class="warn-box">ฉนวนสายเส้นนี้เสื่อม (${w.props.insul} MΩ) — วัดด้วยเครื่องวัดฉนวนจะไม่ผ่านเกณฑ์ 1 MΩ · แก้โดยเปลี่ยนสายใหม่ (ตั้งเป็น "ปกติ")</div>` : ''}
+    ${!hidden && w.props.cut ? '<div class="warn-box">สายเส้นนี้ขาดข้างใน — ไม่มีกระแสผ่าน วัดโอห์มได้ OL · แก้โดยเปลี่ยนสายใหม่ (ตั้งเป็น "ปกติ")</div>' : ''}
+    ${!hidden && Number(w.props.insul) > 0 ? `<div class="warn-box">ฉนวนสายเส้นนี้เสื่อม (${w.props.insul} MΩ) — วัดด้วยเครื่องวัดฉนวนจะไม่ผ่านเกณฑ์ 1 MΩ · แก้โดยเปลี่ยนสายใหม่ (ตั้งเป็น "ปกติ")</div>` : ''}
     <div class="note small-note">* ${esc(IZ_NOTE)}</div>
     <div class="hint">ย้ายแนวสาย: ลากช่วงสายบนกระดาน · ลากจุดกลม = ย้ายมุม · ดับเบิลคลิกบนสาย = เพิ่มจุด · คลิกขวาที่จุด (นิ้ว: แตะค้าง) = ลบจุด · ลากสี่เหลี่ยมที่ปลายสายไปขั้วอื่น = ย้ายปลายสาย</div>
     <div class="btn-row foot"><button data-act="delete" class="btn danger-outline">ลบสาย (Delete)</button></div>`;
   el.querySelectorAll('[data-w]').forEach((inp) => inp.addEventListener('change', () => {
     let v = inp.value;
     if (inp.dataset.w === 'insul') { v = Number(v); v = v > 0 ? v : null; } // ปกติ = ลบค่าออก (ไฟล์เดิมไม่เปลี่ยน)
+    else if (inp.dataset.w === 'cut') v = v === '1' ? true : null;
     else if (inp.dataset.w !== 'type') { v = Number(v); if (!Number.isFinite(v) || v <= 0) return; }
     act.setWireProp(w, inp.dataset.w, v);
   }));
@@ -209,7 +216,7 @@ function boardPanel(el, store, sim) {
       <li>ซูม: หมุนลูกกลิ้ง (ตรงจุดที่เมาส์ชี้) · ปุ่ม "พอดีจอ" = เห็นงานทั้งหมด</li>
       <li>Ctrl+Z ย้อนกลับ · Ctrl+Y ทำซ้ำ · Delete ลบ · R หมุน</li>
       <li>แคลมป์มิเตอร์ (C): คลิกสายเพื่ออ่านกระแส</li>
-      <li>โวลต์มิเตอร์ (V): คลิกขั้วที่ 1 แล้วขั้วที่ 2 เพื่ออ่านแรงดัน</li>
+      <li>มัลติมิเตอร์ (V): คลิกขั้วที่ 1 แล้วขั้วที่ 2 · เลือก V แรงดัน / Ω โอห์ม / ♪ เสียงต่อเนื่อง ในกล่องผลวัด (Ω และเสียงต่อเนื่องวัดตอนไม่มีไฟ)</li><li>ไขควงเช็คไฟ (T): แตะขั้ว หลอดในด้ามติด = มีไฟ</li>
       <li>เครื่องวัดฉนวน (I): สับเบรกเกอร์ลงก่อน คลิกขั้วสาย L แล้วบาร์ G · ผ่านเมื่อ ≥ 1 MΩ</li>
       <li>เครื่องวัดดิน (E): คลิกที่หลักดิน · ผ่านเมื่อ ≤ 5 Ω</li>
       <li>นาฬิกาบนแถบเครื่องมือ: เลื่อนเวลาเพื่อทดสอบสวิตช์แสงแดดและสวิตช์ตั้งเวลา</li>

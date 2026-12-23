@@ -72,6 +72,8 @@ function buildGraph(circuit, states, skipWires, ctx = {}) {
   }
   for (const w of circuit.wires) {
     if (skipWires?.has(w.id)) continue;
+    // สายขาดใน (ตั้งโจทย์/ด่านหาจุดเสีย): ไม่มีทางต่อทางไฟฟ้า · ctx.asBuilt = ดูตามแบบที่เดินสายไว้ (ใช้ตรวจแบบ/Load Schedule)
+    if (w.props?.cut && !ctx.asBuilt) continue;
     const a = key(w.from.c, w.from.t), b = key(w.to.c, w.to.t);
     if (!termsOf.get(w.from.c)?.has(w.from.t) || !termsOf.get(w.to.c)?.has(w.to.t)) continue;
     dsu.union(a, b); addAdj(a, b, { kind: 'wire', id: w.id });
@@ -192,6 +194,7 @@ function buildElems(circuit, states, ctx = {}) {
   for (const w of circuit.wires) {
     const a = key(w.from.c, w.from.t), b = key(w.to.c, w.to.t);
     if (!termSet.has(a) || !termSet.has(b)) continue;
+    if (w.props?.cut) continue; // สายขาดใน: ไม่มีกระแสผ่าน วัดโอห์มได้ OL
     add(a, b, wireR(w), { kind: 'wire', id: w.id });
     // ฉนวนสายเสื่อม (ตั้งโจทย์): กระแสรั่วเล็กน้อยจากตัวนำลงดิน
     const ins = Number(w.props?.insul);
@@ -306,6 +309,8 @@ export function solve(circuit, opts = {}) {
   // opts.dead = true: หยุดจ่ายไฟ (ปุ่ม "หยุดจ่ายไฟ") — ไม่มีแรงดันจากมิเตอร์ ไม่คำนวณกระแส ไม่มีทริป
   //   ยังตรวจการต่อสาย (จุดต่อ N-G สายดิน สีสาย วางผิดช่อง Ib ≤ In ≤ Iz ฯลฯ) และสถานะอุปกรณ์ไม่ถูกเปลี่ยน
   const dead = !!opts.dead;
+  // opts.motion = Set ของเซนเซอร์จับความเคลื่อนไหวที่กำลังตรวจพบคน (สถานะชั่วคราวบนหน้าจอ ไม่อยู่ในไฟล์)
+  const mx = opts.motion ? { motion: opts.motion } : {};
   const states = cloneStates(circuit);
   const events = [];
   const warnings = [];
@@ -324,7 +329,7 @@ export function solve(circuit, opts = {}) {
     if (states[meter.id].blown) break;
 
     // ---- 1) ลัดวงจรตรง (L ชน N โดยไม่ผ่านโหลด) → Magnetic Trip ----
-    const ctx = makeCtx(circuit, states);
+    const ctx = makeCtx(circuit, states, mx);
     const g = buildGraph(circuit, states, null, ctx);
     if (g.dsu.find(Lk) === g.dsu.find(Nk)) {
       const shortPath = bfsPath(g.adj, Lk, Nk) || [];
@@ -378,7 +383,7 @@ export function solve(circuit, opts = {}) {
 
   // ---------- สถานะสุดท้าย ----------
   const live = !!meter && !states[meter.id].blown && !dead;
-  const ctx = makeCtx(circuit, states);
+  const ctx = makeCtx(circuit, states, mx);
   // หยุดจ่ายไฟ: คำนวณเหมือนไม่มีแรงดันจากมิเตอร์ (ใช้สำเนาสถานะ ไม่แก้สถานะจริงของมิเตอร์)
   const anStates = dead && meter ? { ...states, [meter.id]: { ...states[meter.id], blown: true } } : states;
   const an = meter ? analyze(circuit, anStates, meter, ctx) : null;
@@ -503,8 +508,9 @@ export function solve(circuit, opts = {}) {
     if (e) { j.I = Math.abs(e.I); j.P = j.I * j.I * e.R; j.Vd = j.I * e.R; }
     j.heat = j.P >= JOINT_HOT_W ? 'hot' : j.P >= JOINT_WARM_W ? 'warm' : '';
     comps[c.id] = { ...(comps[c.id] || {}), joint: j };
-    if (j.heat === 'hot') warnings.push(`อันตราย: จุดต่อขั้ว ${id} ใน ${c.label} หลวม ร้อน ${j.P.toFixed(0)} W (กระแส ${j.I.toFixed(1)} A) — เบรกเกอร์ไม่ตัดเพราะกระแสไม่เกินพิกัด แต่จุดต่ออาจไหม้ ต้องขันให้แน่น`);
-    else if (j.heat === 'warm') warnings.push(`จุดต่อขั้ว ${id} ใน ${c.label} เริ่มร้อน ${j.P.toFixed(1)} W (กระแส ${j.I.toFixed(1)} A แรงดันตกที่จุดต่อ ${j.Vd.toFixed(1)} V) — ตรวจและขันจุดต่อ`);
+    const where = circuit.lv9 ? `จุดต่อใน ${c.label}` : `จุดต่อขั้ว ${id} ใน ${c.label}`; // ด่านหาจุดเสีย: ไม่บอกเลขขั้ว
+    if (j.heat === 'hot') warnings.push(`อันตราย: ${where} หลวม ร้อน ${j.P.toFixed(0)} W (กระแส ${j.I.toFixed(1)} A) — เบรกเกอร์ไม่ตัดเพราะกระแสไม่เกินพิกัด แต่จุดต่ออาจไหม้ ต้องขันให้แน่น`);
+    else if (j.heat === 'warm') warnings.push(`${where} เริ่มร้อน ${j.P.toFixed(1)} W (กระแส ${j.I.toFixed(1)} A แรงดันตกที่จุดต่อ ${j.Vd.toFixed(1)} V) — ตรวจและขันจุดต่อ`);
   }
 
   // ---- ใช้งานเกินพิกัด (ยังไม่ถึงจุดทริป หรือรอสะสมความร้อน) ----
@@ -581,7 +587,7 @@ function designChecks(circuit, states, meter, an, kinds, warnings, notes) {
     if (c.type === 'meter') s.blown = false;
     base[c.id] = s;
   }
-  const ctxB = makeCtx(circuit, base);
+  const ctxB = makeCtx(circuit, base, { asBuilt: true });
   const gb = buildGraph(circuit, base, null, ctxB);
   const checks = {};
   const compById = new Map(circuit.comps.map((c) => [c.id, c]));
@@ -728,7 +734,7 @@ export function circuitsOf(circuit) {
     base[c.id] = s;
   }
   // ดิมเมอร์และสวิตช์ตั้งเวลา/แสงแดด: ถือว่าปิดวงจร (เหมือนสวิตช์เปิดอยู่)
-  const ctx = { clock: docClock(circuit), allOn: true };
+  const ctx = { clock: docClock(circuit), allOn: true, asBuilt: true };
   const gb = buildGraph(circuit, base, null, ctx);
   if (gb.dsu.find(Lk) === gb.dsu.find(Nk)) return out;
   const loadsLive = (g) => new Set(circuit.comps.filter((c) => {
@@ -819,4 +825,46 @@ export function insulationTest(circuit, states, a, b) {
   const R = V(A);
   const viaLoad = big.some((e) => (e.kind === 'load') && reach.has(e.a) && Math.abs(V(e.a) - V(e.b)) * e.g > 0.1);
   return { R, viaLoad };
+}
+
+// ---------- มัลติมิเตอร์โหมดโอห์ม / เสียงต่อเนื่อง ----------
+// วัดความต้านทานจริงระหว่างจุด a กับ b (key ของขั้ว หรือ TRUE_EARTH) ในสภาพปัจจุบัน (states หลังจำลองแล้ว)
+// คิดทุกทาง: สาย (ตามความยาว/ขนาด) หน้าสัมผัสที่ปิด จุดต่อหลวม โหลด (จากกำลังไฟตอนทำงาน) ฉนวนเสื่อม หลักดิน
+// และขดลวดหม้อแปลงฝั่งการไฟฟ้า (L–N) เหมือนเครื่องวัดฉนวน · ไม่แตะการคำนวณไฟเดิม
+// คืนค่า { R: Ω (Infinity = ไม่มีทางต่อ = OL), viaSupply: ค่าต่ำลงมากเพราะวัดผ่านหม้อแปลงฝั่งการไฟฟ้า (เบรกเกอร์ยังสับขึ้น) }
+export function ohmTest(circuit, states, a, b) {
+  const R = ohmCalc(circuit, states, a, b, true);
+  const viaSupply = Number.isFinite(R) && !(ohmCalc(circuit, states, a, b, false) <= R * 2 + 0.01);
+  return { R, viaSupply };
+}
+function ohmCalc(circuit, states, a, b, supply) {
+  if (a === b) return 0;
+  const ctx = makeCtx(circuit, states);
+  const { elems, add } = buildElems(circuit, states, ctx);
+  const meter = supply && circuit.comps.find((c) => DEFS[c.type]?.source);
+  if (meter) {
+    add(key(meter.id, 'L_out'), key(meter.id, 'N_out'), 0.05, { kind: 'tx' }); // ขดลวดหม้อแปลง
+    add(TE, key(meter.id, 'N_out'), R_SUPPLY_EARTH, { kind: 'tx' });
+  }
+  const nbr = new Map();
+  for (const e of elems) {
+    (nbr.get(e.a) || nbr.set(e.a, []).get(e.a)).push(e.b);
+    (nbr.get(e.b) || nbr.set(e.b, []).get(e.b)).push(e.a);
+  }
+  const reach = new Set([a]); const q = [a];
+  while (q.length) { const u = q.shift(); for (const v of nbr.get(u) || []) if (!reach.has(v)) { reach.add(v); q.push(v); } }
+  if (!reach.has(b)) return Infinity;
+  // จ่ายกระแส 1 A เข้าที่ a ออกที่ b (ต่อลงศูนย์) → R = V(a)
+  const nodes = [...reach].filter((k) => k !== b), idx = new Map(nodes.map((k, i) => [k, i]));
+  const n = nodes.length, M = Array.from({ length: n }, () => new Array(n).fill(0)), rhs = new Array(n).fill(0);
+  for (const e of elems) {
+    if (!reach.has(e.a) || e.a === e.b) continue;
+    const ia = idx.get(e.a), ib = idx.get(e.b);
+    if (ia !== undefined) { M[ia][ia] += e.g; if (ib !== undefined) M[ia][ib] -= e.g; }
+    if (ib !== undefined) { M[ib][ib] += e.g; if (ia !== undefined) M[ib][ia] -= e.g; }
+  }
+  rhs[idx.get(a)] = 1;
+  const x = solveLinear(M, rhs);
+  const R = x[idx.get(a)];
+  return Number.isFinite(R) ? Math.max(0, R) : Infinity;
 }

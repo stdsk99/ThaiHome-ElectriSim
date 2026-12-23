@@ -504,3 +504,38 @@ body.touch-ui .power-badge { top: 64px; }
   .clock-box { gap: 3px; }
   #clock { width: 64px; }
 }
+
+/* ไขควงเช็คไฟ (23 ธ.ค.) */
+.tester .t-shaft { fill: #9ca3af; }
+.tester .t-body { fill: rgba(250, 204, 21, .55); stroke: #a16207; stroke-width: 1.5; }
+.tester .t-neon { fill: #6b7280; }
+.tester.lit .t-neon { fill: #f97316; }
+.tester .t-glow { fill: rgba(249, 115, 22, .45); filter: url(#glow); }
+.tester .t-cap { fill: #374151; }
+
+/* มัลติมิเตอร์ (23 ธ.ค.): ตัวเครื่องและสายวัดบนกระดาน + ปุ่มเลือกโหมดในกล่องผลวัด */
+.mm-lead { fill: none; stroke-width: 3; stroke-linecap: round; }
+.mm-lead.red { stroke: #e74c3c; } .mm-lead.black { stroke: #222; }
+.mm-body { fill: #f5b301; stroke: #7c5a00; stroke-width: 2; }
+.mm-body.beep { stroke: #16a34a; stroke-width: 4; }
+.mm-lcd { fill: #c8d6b9; stroke: #333; stroke-width: 1; }
+#board text.mm-txt { font: 700 11px ui-monospace, Consolas, monospace; fill: #1d2b12; }
+.mm-knob { fill: #333; stroke: #111; }
+.mm-jack.red { fill: #e74c3c; } .mm-jack.black { fill: #111; }
+.mm-modes { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+.mm-modes .tb { font-size: 12px; padding: 3px 7px; }
+
+/* เซนเซอร์จับความเคลื่อนไหว (23 ธ.ค.) */
+.ms-hit { fill: transparent; }
+.ms-dome { fill: #f8fafc; stroke: #64748b; stroke-width: 1.5; }
+.ms-facet { stroke: #cbd5e1; stroke-width: 1; fill: none; }
+.ms-base { fill: #94a3b8; }
+.ms-wave { fill: none; stroke: #f59e0b; stroke-width: 2.5; stroke-linecap: round; }
+.wmotion.on .ms-dome { fill: #fef3c7; stroke: #d97706; }
+.wmotion.on .ts-state { fill: #16a34a; }
+
+/* ด่าน 9 หาจุดเสีย (23 ธ.ค.) */
+.lv9-box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; margin: 8px 0; background: #fffbeb; }
+.lv9-seed input { width: 80px; }
+.lv9-point { width: 100%; margin-top: 6px; }
+#board.probing.pointing { cursor: crosshair; }

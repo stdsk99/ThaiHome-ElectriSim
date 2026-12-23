@@ -1,4 +1,4 @@
-// levels.js — โหมดฝึกหัด 9 โหมด: Sandbox + ด่าน 1–8
+// levels.js — โหมดฝึกหัด 10 โหมด: Sandbox + ด่าน 1–9 (ด่าน 9 สุ่มจุดเสียจากเลขโจทย์)
 // ทุกด่าน "ตรวจผ่านจากพฤติกรรมไฟฟ้า" ไม่บังคับตำแหน่งวาง:
 // โปรแกรมลองสับสวิตช์/เบรกเกอร์ จำลองไฟรั่ว/ลัดวงจรบนสำเนาของแบบงาน แล้วดูผลจากแกนจำลอง (solver.js)
 // ไฟล์นี้ไม่ใช้ window/document จึงรัน Unit Test ใน Node.js ได้
@@ -80,6 +80,16 @@ export const MODES = [
       'ทดลองเลื่อนนาฬิกาบนแถบเครื่องมือ: กลางวันไฟหน้าบ้านดับ กลางคืนไฟติด · อุปกรณ์ควบคุมทุกตัวต้องตัดสาย L',
     ],
   },
+  {
+    id: 'lv9', name: 'ด่าน 9: หาจุดเสีย (สุ่มโจทย์)', ready: true,
+    brief: [
+      'บ้านหลังนี้เดินสายครบ 4 วงจร (ไฟ H1, เต้ารับ P1 P2 ผ่านกล่องพักสาย JB1, น้ำอุ่น WH1, แอร์ AC1) แต่มีจุดเสียซ่อนอยู่ 2–3 จุด',
+      'จุดเสียอาจเป็น: จุดต่อในกล่องพักสายหลวมหรือหลุด · สายขาดข้างใน · L กับ N สลับที่เต้ารับ · สวิตช์ตัดสาย N · สายดินขาด · ฉนวนสายเสื่อม',
+      'จ่ายไฟแล้วใช้ไขควงเช็คไฟ (T) และมัลติมิเตอร์ (V) ไล่หา · หยุดจ่ายไฟหรือสับเบรกเกอร์ลงแล้วใช้มัลติมิเตอร์โหมด Ω/เสียงต่อเนื่อง และเครื่องวัดฉนวน (I)',
+      'เจอแล้วกด "ชี้จุดเสีย" แล้วคลิกสายหรืออุปกรณ์ที่เสีย ถ้าถูก โปรแกรมจะซ่อมให้ ไม่ต้องรื้อสายเอง · ชี้ผิดจะนับไว้',
+      'ครูใส่ "เลขโจทย์" เดียวกันให้ทั้งห้องได้ · หาครบแล้วกด "ตรวจคำตอบ"',
+    ],
+  },
 ];
 export const modeById = (id) => MODES.find((m) => m.id === id) || MODES[0];
 
@@ -137,12 +147,12 @@ export function newSandbox(store) {
 }
 
 // ---------- ตั้งกระดานเริ่มต้นของแต่ละโหมด ----------
-export function setupMode(store, id) {
+export function setupMode(store, id, opts = {}) {
   const mode = modeById(id);
   if (mode.id === 'sandbox') return newSandbox(store);
   store.replaceDoc(emptyDoc(mode.name, mode.id));
-  SETUPS[mode.id](store);
-  store.view = { x: 20, y: 10, zoom: mode.id === 'lv5' ? 0.45 : 0.8 };
+  SETUPS[mode.id](store, opts);
+  store.view = { x: 20, y: 10, zoom: mode.id === 'lv5' ? 0.45 : mode.id === 'lv9' ? 0.6 : 0.8 };
 }
 
 const SETUPS = {
@@ -208,6 +218,7 @@ const SETUPS = {
       laneWire(b, jb, 'G' + i, p, 'G', ly + 40, { type: 'G', ...br });
     }
   },
+  lv9(store, opts) { buildFaultHouse(store, opts.seed); },
   lv8(store) {
     const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
     const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'พัดลมเพดาน' }); b.seat(c1, cu, 2);
@@ -287,6 +298,172 @@ function buildHouse(store) {
   // จุดผิด: N-G จุดที่ 2 ที่บาร์ N (หลังเมนกันดูด)
   const n2 = b.T(cu, 'N2'), g13 = b.T(cu, 'G13');
   b.wire(cu, 'N2', cu, 'G13', { type: 'G', size: 2.5, length: 0.5 }, [[n2.x + 20, n2.y], [n2.x + 20, cu.y + 110], [g13.x, cu.y + 110]]);
+}
+
+// ---------- ด่าน 9: บ้าน 4 วงจร สุ่มจุดเสีย 2–3 จุดจากเลขโจทย์ ----------
+// doc.lv9 = { seed, faults: [{ id, type, text, accept: { comps, wires }, fix }], found: [fault id], wrong }
+// fix = { props: [{ c|w, k, v }], swap: { L, N, comp }, rewire: { remove: [wire id], add: [{ from, to, props }] } }
+export const LV9_TYPES = ['loose', 'cut', 'swapLN', 'swOnN', 'earthOff', 'insul'];
+export const LV9_SEED_MAX = 9999;
+export function rng32(seed) { // mulberry32: ได้ลำดับสุ่มเดิมทุกครั้งจากเลขโจทย์เดียวกัน
+  let a = (Number(seed) >>> 0) || 1;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+export function lv9Seed(v) { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 && n <= LV9_SEED_MAX ? n : null; }
+
+function buildFaultHouse(store, seedIn) {
+  const seed = lv9Seed(seedIn) || 1 + Math.floor(Math.random() * LV9_SEED_MAX);
+  const rnd = rng32(seed), pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  // เลือกชนิดจุดเสีย (ไม่ซ้ำวงจร) ก่อนสร้าง เพราะ "สวิตช์ตัดสาย N" ต้องเดินสายต่างจากแบบปกติ
+  const want = rnd() < 0.5 ? 2 : 3;
+  const OPTS = {
+    loose: ['sock'], cut: ['light', 'sock', 'heat', 'air'], swapLN: ['sock'], swOnN: ['light'],
+    earthOff: ['sock', 'heat', 'air'], insul: ['light', 'sock', 'heat', 'air'],
+  };
+  const plan = [], used = new Set();
+  for (const t of shuffle(LV9_TYPES)) {
+    if (plan.length >= want) break;
+    const free = OPTS[t].filter((g) => !used.has(g));
+    if (!free.length) continue;
+    const g = pick(free); used.add(g); plan.push({ type: t, tag: g });
+  }
+  const swOnN = plan.some((f) => f.type === 'swOnN');
+
+  const slots = 6;
+  const { b, cu, W } = buildBase(store, { slots, mainProps: { rating: 50 } });
+  const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'แสงสว่าง' }, { label: 'C1' }); b.seat(c1, cu, 2);
+  const c2 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 16, curve: 'C', circuit: 'เต้ารับ' }, { label: 'C2' }); b.seat(c2, cu, 3);
+  const c3 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 25, curve: 'C', circuit: 'น้ำอุ่น' }, { label: 'C3' }); b.seat(c3, cu, 4);
+  const c4 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 16, curve: 'C', circuit: 'แอร์' }, { label: 'C4' }); b.seat(c4, cu, 5);
+  const bottom = cu.y + cuHeight(slots), y0 = bottom + 260;
+  const s1 = b.add('switch1', cu.x + 80, y0, {}, { label: 'S1', state: { on: true } });
+  const h1 = b.add('lamp', cu.x + 80, y0 + 240, { watt: 18 }, { label: 'H1' });
+  const jb = b.add('jbox', cu.x + 420, y0, {}, { label: 'JB1' });
+  const p1 = b.add('socket', cu.x + 300, y0 + 300, { plugW: 1000 }, { label: 'P1' });
+  const p2 = b.add('socket', cu.x + 560, y0 + 300, { plugW: 1000 }, { label: 'P2' });
+  const wh = b.add('load', cu.x + 820, y0 + 260, { kind: 'heater', W: 4500, PF: 1 }, { label: 'WH1' });
+  const ac = b.add('load', cu.x + 1080, y0 + 260, { kind: 'air', W: 1200, PF: 0.9 }, { label: 'AC1' });
+  const lane = (i) => bottom + 50 + i * 60;
+  const nRoute = (nt, i, to, tt, props) => { // สาย N จากบาร์ N อ้อมซ้ายตู้ลงช่องทางเดินสาย
+    const nP = b.T(cu, nt), z = b.T(to, tt), x = cu.x - 20 - i * 12, y = lane(i) + 20;
+    return b.wire(cu, nt, to, tt, { type: 'N', ...props }, [[x, nP.y], [x, y], [z.x, y]]);
+  };
+  const gRoute = (gt, i, to, tt, props) => { // สายดินจากบาร์ G อ้อมขวาตู้
+    const gP = b.T(cu, gt), z = b.T(to, tt), x = cu.x + W + 40 + i * 12, yTop = cu.y - 20 - i * 12, y = lane(i) + 40;
+    return b.wire(cu, gt, to, tt, { type: 'G', ...props }, [[gP.x, yTop], [x, yTop], [x, y], [z.x, y]]);
+  };
+  const L15 = { size: 1.5, length: 15 }, L25 = { size: 2.5, length: 15 }, L4 = { size: 4, length: 12 }, br = { size: 2.5, length: 8 };
+  // วงจร 1 แสงสว่าง
+  let wLight, wS1H1, wNH1, lightWires;
+  if (swOnN) {
+    wLight = laneWire(b, c1, 'L_out', h1, 'L', lane(0), { type: 'L', ...L15 });
+    const hn = b.T(h1, 'N'), si = b.T(s1, 'L_in');
+    wS1H1 = b.wire(h1, 'N', s1, 'L_in', { type: 'SWG', size: 1.5, length: 3 }, [[hn.x, hn.y - 30], [si.x + 40, hn.y - 30], [si.x + 40, si.y - 20], [si.x, si.y - 20]]);
+    const so = b.T(s1, 'L_out');
+    wNH1 = b.wire(cu, 'N3', s1, 'L_out', { type: 'N', ...L15 }, [[cu.x - 20, b.T(cu, 'N3').y], [cu.x - 20, lane(0) + 20], [so.x - 40, lane(0) + 20], [so.x - 40, so.y + 20], [so.x, so.y + 20]]);
+    lightWires = [wLight, wS1H1, wNH1];
+  } else {
+    wLight = laneWire(b, c1, 'L_out', s1, 'L_in', lane(0), { type: 'L', ...L15 });
+    wS1H1 = b.wire(s1, 'L_out', h1, 'L', { type: 'SWG', size: 1.5, length: 3 });
+    wNH1 = nRoute('N3', 0, h1, 'N', L15);
+  }
+  // วงจร 2 เต้ารับผ่านกล่องพักสาย
+  const wJbL = laneWire(b, c2, 'L_out', jb, 'L1', lane(1), { type: 'L', ...L25 });
+  nRoute('N4', 1, jb, 'N1', L25);
+  gRoute('G2', 1, jb, 'G1', L25);
+  const sock = {};
+  for (const [p, i, dy] of [[p1, 2, 70], [p2, 3, 150]]) {
+    const ly = y0 + dy;
+    sock[p.label] = {
+      L: laneWire(b, jb, 'L' + i, p, 'L', ly, { type: 'L', ...br }),
+      N: laneWire(b, jb, 'N' + i, p, 'N', ly + 20, { type: 'N', ...br }),
+      G: laneWire(b, jb, 'G' + i, p, 'G', ly + 40, { type: 'G', ...br }),
+    };
+  }
+  // วงจร 3 น้ำอุ่น และ 4 แอร์
+  const wWhL = laneWire(b, c3, 'L_out', wh, 'L', lane(2), { type: 'L', ...L4 });
+  const wWhN = nRoute('N5', 2, wh, 'N', L4);
+  const wWhG = gRoute('G3', 2, wh, 'G', L4);
+  const wAcL = laneWire(b, c4, 'L_out', ac, 'L', lane(3), { type: 'L', ...L25 });
+  const wAcN = nRoute('N6', 3, ac, 'N', L25);
+  const wAcG = gRoute('G4', 3, ac, 'G', L25);
+
+  // ใส่จุดเสียตามแผน
+  const faults = [];
+  const add = (f) => faults.push({ id: 'F' + (faults.length + 1), ...f });
+  for (const { type, tag } of plan) {
+    if (type === 'loose') {
+      const term = pick(['L2', 'L3', 'N2', 'N3']), level = pick(['heavy', 'open']);
+      jb.props.loose = term; jb.props.looseLevel = level;
+      add({ type, text: `จุดต่อขั้ว ${term} ในกล่องพักสาย JB1 ${level === 'open' ? 'หลุด' : 'หลวมมาก'}`, accept: { comps: [jb.id], wires: [] }, fix: { props: [{ c: jb.id, k: 'loose', v: 'none' }] } });
+    } else if (type === 'cut') {
+      const opt = {
+        light: [[wS1H1, `สายจาก ${swOnN ? 'H1 ไป S1' : 'S1 ไป H1'}`], [wNH1, 'สาย N ของวงจรแสงสว่าง']],
+        sock: [[sock.P1.L, 'สาย L จาก JB1 ไป P1'], [sock.P2.N, 'สาย N จาก JB1 ไป P2']],
+        heat: [[wWhL, 'สาย L จาก C3 ไป WH1'], [wWhN, 'สาย N ของ WH1']],
+        air: [[wAcL, 'สาย L จาก C4 ไป AC1'], [wAcN, 'สาย N ของ AC1']],
+      }[tag];
+      const [w, nm] = pick(opt);
+      w.props.cut = true;
+      add({ type, text: `${nm} ขาดข้างใน`, accept: { comps: [], wires: [w.id] }, fix: { props: [{ w: w.id, k: 'cut', v: null }] } });
+    } else if (type === 'swapLN') {
+      const p = pick([p1, p2]), s = sock[p.label];
+      s.L.to.t = 'N'; s.N.to.t = 'L';
+      add({ type, text: `สาย L กับ N สลับกันที่เต้ารับ ${p.label}`, accept: { comps: [p.id], wires: [s.L.id, s.N.id] }, fix: { swap: { comp: p.id, L: s.L.id, N: s.N.id } } });
+    } else if (type === 'swOnN') {
+      add({ type, text: 'สวิตช์ S1 ตัดสาย N แทนสาย L (หลอด H1 ยังมีไฟค้างตอนปิดสวิตช์)', accept: { comps: [s1.id], wires: lightWires.map((w) => w.id) },
+        fix: { rewire: { remove: lightWires.map((w) => w.id), add: [
+          { from: { c: c1.id, t: 'L_out' }, to: { c: s1.id, t: 'L_in' }, props: { type: 'L', ...L15 } },
+          { from: { c: s1.id, t: 'L_out' }, to: { c: h1.id, t: 'L' }, props: { type: 'SWG', size: 1.5, length: 3 } },
+          { from: { c: cu.id, t: 'N3' }, to: { c: h1.id, t: 'N' }, props: { type: 'N', ...L15 } },
+        ] } } });
+    } else if (type === 'earthOff') {
+      const [w, dev] = { sock: [sock.P2.G, p2], heat: [wWhG, wh], air: [wAcG, ac] }[tag];
+      w.props.cut = true;
+      add({ type, text: `สายดินของ ${dev.label} ขาด (โครงเครื่อง/ขา G ไม่ต่อถึงบาร์ G)`, accept: { comps: [dev.id], wires: [w.id] }, fix: { props: [{ w: w.id, k: 'cut', v: null }] } });
+    } else if (type === 'insul') {
+      const [w, nm] = { light: [wLight, 'สาย L จาก C1'], sock: [wJbL, 'สาย L จาก C2 ไป JB1'], heat: [wWhL, 'สาย L จาก C3 ไป WH1'], air: [wAcL, 'สาย L จาก C4 ไป AC1'] }[tag];
+      w.props.insul = 0.05;
+      add({ type, text: `${nm} ฉนวนเสื่อมมาก (0.05 MΩ)`, accept: { comps: [], wires: [w.id] }, fix: { props: [{ w: w.id, k: 'insul', v: null }] } });
+    }
+  }
+  store.doc.lv9 = { seed, faults, found: [], wrong: 0 };
+}
+
+// ชี้จุดเสีย: target = { wire } หรือ { comp } → คืนจุดเสียที่ตรง (ยังไม่เจอ) หรือ null
+export function lv9Point(doc, target) {
+  const L = doc.lv9; if (!L) return null;
+  return L.faults.find((f) => !L.found.includes(f.id) && (target.wire ? f.accept.wires.includes(target.wire) : f.accept.comps.includes(target.comp))) || null;
+}
+export function lv9AlreadyFound(doc, target) {
+  const L = doc.lv9; if (!L) return null;
+  return L.faults.find((f) => L.found.includes(f.id) && (target.wire ? f.accept.wires.includes(target.wire) : f.accept.comps.includes(target.comp))) || null;
+}
+// ซ่อมจุดเสียที่ชี้ถูก (ผู้เรียก record() ก่อน) · ซ่อมเฉพาะส่วนที่ยังเสียอยู่ ถ้าผู้เรียนแก้ไปแล้วจะไม่ย้อนกลับ
+export function lv9Fix(store, f) {
+  const d = store.doc;
+  for (const p of f.fix.props || []) {
+    const o = p.c ? d.comps.find((c) => c.id === p.c) : d.wires.find((w) => w.id === p.w);
+    if (!o) continue;
+    if (p.v === null) delete o.props[p.k]; else o.props[p.k] = p.v;
+  }
+  const sw = f.fix.swap;
+  if (sw) {
+    const wl = d.wires.find((w) => w.id === sw.L), wn = d.wires.find((w) => w.id === sw.N);
+    const endAt = (w, t) => w && ((w.to.c === sw.comp && w.to.t === t) ? 'to' : (w.from.c === sw.comp && w.from.t === t) ? 'from' : null);
+    const el = endAt(wl, 'N'), en = endAt(wn, 'L');
+    if (el && en) { wl[el].t = 'L'; wn[en].t = 'N'; }
+  }
+  const rw = f.fix.rewire;
+  if (rw) {
+    d.wires = d.wires.filter((w) => !rw.remove.includes(w.id));
+    for (const a of rw.add) {
+      if (!d.comps.some((c) => c.id === a.from.c) || !d.comps.some((c) => c.id === a.to.c)) continue;
+      store.addWire(a.from, a.to, [], { ...a.props });
+    }
+  }
+  d.lv9.found.push(f.id);
 }
 
 // ---------- ตรวจคำตอบ ----------
@@ -475,6 +652,33 @@ const CHECKS = {
       item('P1 และ P2 ทำงานพร้อมกัน แรงดันตกไม่เกิน 5%', vd, 'ถ้าจุดต่อหลุด เต้ารับที่อยู่ถัดไปจะไม่มีไฟ'),
       item('ขา G ของเต้ารับทั้งสองต่อลงบาร์ G', earthed),
       item('ไม่มีเบรกเกอร์ทริป และวงจรผ่าน Ib ≤ In ≤ Iz', both && !r.events.length && r.comps[cb.id]?.check?.ok === true, 'สาย 2.5 mm² (Iz ≈ 21 A) ใช้กับ MCB 16 A ได้'),
+    ];
+  },
+  lv9(doc) {
+    const L = doc.lv9;
+    if (!L || !Array.isArray(L.faults)) return [item('ไม่พบข้อมูลโจทย์ของด่านนี้ — กด "สุ่มโจทย์ใหม่"', false)];
+    const [h1, s1, p1, p2, wh, ac] = ['H1', 'S1', 'P1', 'P2', 'WH1', 'AC1'].map((l) => byLabel(doc, l));
+    const cu = ofType(doc, 'consumer_unit')[0], jbs = ofType(doc, 'jbox');
+    if (!h1 || !s1 || !p1 || !p2 || !wh || !ac || !cu) return [item('ต้องมี H1 S1 P1 P2 WH1 AC1 และตู้บนกระดาน (อย่าเปลี่ยนชื่อ)', false)];
+    const n = L.faults.length, f = L.faults.filter((x) => L.found.includes(x.id)).length;
+    const { r: on } = runOK(doc, { [s1.id]: { state: { on: true } }, [p1.id]: { props: { plugW: 1000 } }, [p2.id]: { props: { plugW: 1000 } } });
+    const { r: off } = runOK(doc, { [s1.id]: { state: { on: false } } });
+    const lampOK = on.comps[h1.id]?.on && !off.comps[h1.id]?.on && touchV(off, h1, 'L') < 50 && touchV(off, h1, 'N') < 50;
+    const sockOK = [p1, p2].every((p) => on.comps[p.id]?.on && touchV(on, p, 'L') > 200 && touchV(on, p, 'N') < 50 && on.comps[p.id].vdrop <= 5);
+    const loadsOK = [wh, ac].every((x) => on.comps[x.id]?.on);
+    const earthed = [p1, p2, wh, ac].every((x) => isConnected(doc, key(x.id, 'G'), key(cu.id, 'G1')));
+    const cbs = ofType(doc, 'mcb', 'rcbo');
+    const dead = runOK(doc, merge(...cbs.map((c) => ({ [c.id]: { state: { on: false } } })), { [s1.id]: { state: { on: false } }, [p1.id]: { props: { plugW: 0 } }, [p2.id]: { props: { plugW: 0 } }, [wh.id]: { props: { W: 0 } }, [ac.id]: { props: { W: 0 } } }));
+    const insOK = cbs.length > 0 && cbs.every((c) => insulationTest(dead.d, dead.r.states, key(c.id, 'L_out'), key(cu.id, 'G1')).R >= INSUL_PASS_MOHM * 1e6);
+    const cool = jbs.every((j) => !on.comps[j.id]?.joint?.heat && (on.comps[j.id]?.joint?.P || 0) < 1);
+    return [
+      item(`ชี้จุดเสียเจอครบ ${f}/${n} จุด (ชี้ผิด ${Number(L.wrong) || 0} ครั้ง)`, f === n, 'ใช้เครื่องมือวัดไล่หา แล้วกด "ชี้จุดเสีย" และคลิกสายหรืออุปกรณ์ที่เสีย'),
+      item('หลอด H1 เปิด-ปิดได้ด้วย S1 และปิดแล้วไม่มีไฟค้างที่หลอด (สวิตช์ตัดสาย L)', lampOK, 'ปิดสวิตช์แล้วใช้ไขควงแตะขั้วหลอด ถ้ายังติด สวิตช์อาจอยู่ฝั่ง N'),
+      item('เต้ารับ P1 และ P2 มีไฟถูกขั้ว จ่ายเครื่อง 1000 W ได้ และแรงดันตกไม่เกิน 5%', sockOK, 'ไขควงต้องติดที่ขั้ว L และไม่ติดที่ขั้ว N'),
+      item('เครื่องทำน้ำอุ่น WH1 และแอร์ AC1 ทำงาน', loadsOK, 'ไล่วัดแรงดันจากเบรกเกอร์ไปถึงเครื่อง'),
+      item('ขา G ของ P1 P2 WH1 และ AC1 ต่อถึงบาร์ G', earthed, 'หยุดจ่ายไฟ แล้ววัดเสียงต่อเนื่องจากขา G ไปบาร์ G'),
+      item(`วัดฉนวนทุกวงจร (สับเบรกเกอร์ลง ปลดโหลด) ได้ไม่น้อยกว่า ${INSUL_PASS_MOHM} MΩ`, insOK, 'ใช้เครื่องวัดฉนวน (I) วัดจากขั้ว L ออกของเบรกเกอร์แต่ละตัวไปบาร์ G'),
+      item('ไม่มีจุดต่อร้อน และไม่มีเบรกเกอร์ทริป', cool && !on.events.length),
     ];
   },
   lv8(doc) {

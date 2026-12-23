@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ThaiHome ElectriSim — จำลองตู้ Consumer Unit และวงจรไฟบ้าน 1 เฟส</title>
-  <link rel="stylesheet" href="./css/style.css?v=20261223b">
+  <link rel="stylesheet" href="./css/style.css?v=20261223c">
 </head>
 <body>
   <header class="topbar">
@@ -20,7 +20,8 @@
       <input id="file-import" type="file" accept=".json,application/json" hidden>
       <span class="sep"></span>
       <button id="btn-clamp" class="tb" title="แคลมป์มิเตอร์: คลิกสายเพื่ออ่านกระแส (C)">แคลมป์ A</button>
-      <button id="btn-volt" class="tb" title="โวลต์มิเตอร์: คลิก 2 ขั้วเพื่ออ่านแรงดัน (V)">โวลต์ V</button>
+      <button id="btn-volt" class="tb" title="มัลติมิเตอร์: คลิก 2 ขั้วเพื่ออ่านแรงดัน โอห์ม หรือเสียงต่อเนื่อง (V)">มัลติ V/Ω</button>
+      <button id="btn-tester" class="tb" title="ไขควงเช็คไฟ: แตะขั้วเพื่อดูว่ามีไฟไหม (T)">ไขควง</button>
       <button id="btn-insul" class="tb" title="เครื่องวัดฉนวน 500 V: สับเบรกเกอร์ลงก่อน แล้วคลิก 2 ขั้ว (I)">ฉนวน MΩ</button>
       <button id="btn-earth" class="tb" title="เครื่องวัดดิน: คลิกที่หลักดิน (E)">ดิน Ω</button>
       <span class="sep"></span>
@@ -90,6 +91,6 @@
   <script>
     if (location.protocol === 'file:') document.getElementById('file-warning').hidden = false;
   </script>
-  <script type="module" src="./js/main.js"></script>
+  <script type="module" src="./js/main.js?v=20261223c"></script>
 </body>
 </html>

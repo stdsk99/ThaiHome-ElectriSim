@@ -127,8 +127,10 @@ function drawShape(c, info, ui) {
     case 'photo_sw':
     case 'timer_sw':
       return timedArt(c.type, p, info, true);
+    case 'motion_sw':
+      return motionArt(p, info, true, ui?.motion?.get(c.id));
     case 'jbox':
-      return jboxArt(p, info?.joint, true);
+      return jboxArt(p, info?.joint, true, !!ui?.hideFaults);
     case 'fan': {
       const on = !!info?.on, k = info?.scale ?? 1;
       const cap = `${esc(p.W)}W` + (on ? ` · ${fmtA(info.I)} A${k < 1 ? ` · ${Math.round(k * 100)}%` : ''}` : '');
@@ -318,15 +320,31 @@ export function timedArt(type, p, info, labels) {
     <text x="0" y="26" class="tiny ts-time">${esc(p.on)}–${esc(p.off)}</text>` : ''}
   </g>`;
 }
+// เซนเซอร์จับความเคลื่อนไหว: กล่อง 60×60 มีเลนส์โดม · คลิกที่เลนส์ = มีคนเดินผ่าน (data-toggle) · remain = วินาทีที่เหลือ
+export function motionArt(p, info, labels, remain) {
+  const on = !!info?.closed, seen = remain > 0;
+  const state = on ? 'ON' : seen ? (info && !info.enabled ? 'ไม่มีไฟเลี้ยง' : p.dark === 'yes' ? 'ยังสว่าง' : 'OFF') : 'OFF';
+  return `<g class="wmotion ${on ? 'on' : ''} ${seen ? 'seen' : ''} ${info && !info.enabled ? 'nopower' : ''}">
+    <rect x="-30" y="-30" width="60" height="60" rx="6" class="body ts-box"/>
+    ${seen ? '<path d="M-24 -26 A30 30 0 0 1 24 -26 M-17 -32 A22 22 0 0 1 17 -32" class="ms-wave"/>' : ''}
+    <g data-toggle="1" class="toggle-hit">${labels ? `<title>คลิก = มีคนเดินผ่าน${p.dark === 'yes' ? ' (ทำงานเฉพาะตอนมืด)' : ''}</title>` : ''}
+      <circle cx="0" cy="-6" r="15" class="ms-hit"/>
+      <path d="M-13 -6 A13 13 0 0 1 13 -6 Z" class="ms-dome"/><path d="M-6.5 -6 L-4 -17 M0 -6 V-19 M6.5 -6 L4 -17" class="ms-facet"/>
+      <rect x="-13" y="-6" width="26" height="4" class="ms-base"/>
+    </g>
+    ${labels ? `<text x="0" y="13" class="tiny b ts-state">${state}</text>
+    <text x="0" y="24" class="tiny ts-time">${seen ? `ตรวจพบ ${Math.ceil(remain)} วิ` : `คลิก = คนผ่าน`}</text>` : ''}
+  </g>`;
+}
 // กล่องพักสาย: แถว L (น้ำตาล) N (ฟ้า) G (เขียว) แถวละ 4 ขั้ว · จุดต่อหลวมขึ้นกรอบส้ม · ร้อน = กล่องเปลี่ยนสี มีควัน
-export function jboxArt(p, j, labels) {
+export function jboxArt(p, j, labels, hideMark = false) { // hideMark: ด่านหาจุดเสีย ไม่วงขั้วที่หลวม
   const heat = j?.heat || '';
   const loose = p.loose && p.loose !== 'none' ? p.loose : null;
   // แถบเทอร์มินัล 3 แถว (L น้ำตาล, N ฟ้า, G เขียว) เรียงซ้าย→ขวา แถวละ 4 ขั้ว + สกรูใต้ขั้ว
   const row = (r) => { const x0 = JB_ROW_X0[r]; return `<rect x="${x0 - 14}" y="-11" width="88" height="22" rx="4" class="jb-row jb-${r}"/>
     ${[0, 1, 2, 3].map((i) => `<rect x="${x0 + i * 20 - 6}" y="9" width="12" height="7" rx="1.5" class="jb-screw"/>`).join('')}
     <text x="${x0 + 30}" y="-16" class="tiny b">แถว ${r}</text>`; };
-  const marks = loose && labels ? `<circle cx="${jbTermX(loose)}" cy="0" r="10" class="jb-loose ${heat}"/>` : '';
+  const marks = loose && labels && !hideMark ? `<circle cx="${jbTermX(loose)}" cy="0" r="10" class="jb-loose ${heat}"/>` : '';
   return `<g class="jbox ${heat}">
     ${heat === 'hot' ? '<rect x="-146" y="-36" width="312" height="82" rx="12" class="jb-halo"/>' : ''}
     <rect x="-140" y="-30" width="300" height="70" rx="8" class="body jb-body"/>
@@ -366,6 +384,7 @@ export function paletteIcon(item) {
   if (item.type === 'socket') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${socketArt(false)}</svg>`;
   if (item.type === 'switch4') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${switchArt(4, { pos: 'cross' }, false)}</svg>`;
   if (item.type === 'dimmer') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${dimmerArt({ kind: item.preset?.kind || 'lamp', pct: 60, speed: 3 }, false)}</svg>`;
+  if (item.type === 'motion_sw') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${motionArt({}, { closed: true, enabled: true }, false, 1)}</svg>`;
   if (item.type === 'photo_sw' || item.type === 'timer_sw') return `<svg class="pal-ico" viewBox="-34 -32 68 64">${timedArt(item.type, {}, { closed: true, enabled: true }, false)}</svg>`;
   if (item.type === 'jbox') return `<svg class="pal-ico" viewBox="-146 -40 312 86">${jboxArt({ loose: 'none' }, null, false)}</svg>`;
   if (item.type === 'fan') return `<svg class="pal-ico" viewBox="-62 -50 124 76"><g class="art">${fanArt(false)}</g></svg>`;
@@ -454,6 +473,17 @@ export function renderBoard(layers, store, sim, ui) {
   layers.terms.innerHTML = html;
 }
 
+// ไขควงเช็คไฟ: ปลายแตะที่ (x, y) ด้ามเฉียงขึ้นขวา หลอดนีออนในด้ามเรืองส้มเมื่อมีไฟ
+export function testerArt(x, y, lit) {
+  return `<g class="tester ${lit ? 'lit' : ''}" transform="translate(${x} ${y}) rotate(-35)" pointer-events="none">
+    <rect x="-1.5" y="-30" width="3" height="28" class="t-shaft"/>
+    <rect x="-7" y="-92" width="14" height="64" rx="5" class="t-body"/>
+    <rect x="-3.5" y="-80" width="7" height="22" rx="3" class="t-neon"/>
+    ${lit ? '<circle cx="0" cy="-69" r="14" class="t-glow"/>' : ''}
+    <circle cx="0" cy="-90" r="4" class="t-cap"/>
+  </g>`;
+}
+
 // ---------- ชั้นบนสุด: สายที่กำลังลาก / เงาอุปกรณ์ที่กำลังวาง ----------
 export function renderOverlay(layer, store, ed) {
   let html = '';
@@ -481,8 +511,26 @@ export function renderOverlay(layer, store, ed) {
   if (ed.mode === 'probe' && pr) {
     if (pr.kind === 'clamp' && pr.at) html += `<circle cx="${pr.at[0]}" cy="${pr.at[1]}" r="13" class="clamp-ring"/><text x="${pr.at[0]}" y="${pr.at[1] - 18}" class="small probe-lbl">${esc(pr.text || '')}</text>`;
     const dot = (t, cls, lbl) => { const p = t && termWorld(store.comp(t.c), t.t); return p ? `<circle cx="${p.x}" cy="${p.y}" r="9" class="probe-dot ${cls}"/><text x="${p.x}" y="${p.y - 13}" class="tiny probe-lbl">${lbl}</text>` : ''; };
-    if (pr.kind === 'volt') html += dot(pr.a, 'red', 'แดง') + dot(pr.b, 'black', 'ดำ');
+    if (pr.kind === 'volt') {
+      // มัลติมิเตอร์: ตัวเครื่องลอยเหนือจุดวัด มีสายวัดแดง-ดำโค้งลงไปที่ปลายวัด
+      const pa = pr.a && termWorld(store.comp(pr.a.c), pr.a.t), pb = pr.b && termWorld(store.comp(pr.b.c), pr.b.t);
+      if (pa) {
+        const mx = pb ? (pa.x + pb.x) / 2 : pa.x + 40, my = Math.min(pa.y, pb ? pb.y : pa.y) - 120;
+        const lead = (p, dx, cls) => `<path d="M${mx + dx} ${my + 36} Q${mx + dx} ${(my + 36 + p.y) / 2 + 30} ${p.x} ${p.y}" class="mm-lead ${cls}"/>`;
+        html += `<g pointer-events="none">${lead(pa, -12, 'red')}${pb ? lead(pb, 12, 'black') : ''}
+          <rect x="${mx - 34}" y="${my - 40}" width="68" height="76" rx="8" class="mm-body ${pr.beep ? 'beep' : ''}"/>
+          <rect x="${mx - 27}" y="${my - 33}" width="54" height="22" rx="3" class="mm-lcd"/>
+          <text x="${mx + 24}" y="${my - 17}" text-anchor="end" class="mm-txt">${esc(pr.text || '')}</text>
+          <circle cx="${mx}" cy="${my + 10}" r="11" class="mm-knob"/>
+          <circle cx="${mx - 12}" cy="${my + 30}" r="3.5" class="mm-jack red"/><circle cx="${mx + 12}" cy="${my + 30}" r="3.5" class="mm-jack black"/></g>`;
+      }
+      html += dot(pr.a, 'red', 'แดง') + dot(pr.b, 'black', 'ดำ');
+    }
     if (pr.kind === 'insul') html += dot(pr.a, 'megger', 'LINE') + dot(pr.b, 'megger', 'EARTH');
+    if (pr.kind === 'tester' && pr.a) {
+      const p = termWorld(store.comp(pr.a.c), pr.a.t);
+      if (p) html += testerArt(p.x, p.y, !!pr.lit);
+    }
     if (pr.kind === 'earth' && pr.rod) { const r = store.comp(pr.rod); if (r) html += `<circle cx="${r.x}" cy="${r.y}" r="34" class="probe-dot earth"/><text x="${r.x}" y="${r.y - 40}" class="tiny probe-lbl">${esc(pr.text || '')}</text>`; }
   }
   // สายที่เลือก: จุดจับสำหรับแก้แนวสาย (วงกลม = จุดหักมุม, สี่เหลี่ยม = ปลายสาย) ขนาดบนจอคงที่ไม่ขึ้นกับการซูม

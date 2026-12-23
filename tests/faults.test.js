@@ -1,0 +1,116 @@
+// Unit Test เครื่องมือใหม่และด่าน 9 (23 ธ.ค. 2569): มัลติมิเตอร์โหมดโอห์ม, สายขาดใน, เซนเซอร์จับความเคลื่อนไหว,
+// ด่าน 9 สุ่มจุดเสียจากเลขโจทย์ — รันด้วย:  npm test
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store, emptyDoc } from '../js/model.js';
+import { setupMode, checkMode, lv9Point, lv9Fix, rng32 } from '../js/levels.js';
+import { solve, ohmTest, insulationTest, probeVoltage, key, TRUE_EARTH } from '../js/solver.js';
+
+const level = (id, opts) => { const s = new Store(emptyDoc()); setupMode(s, id, opts); return s; };
+const by = (d, l) => d.comps.find((c) => c.label === l);
+const allOK = (res) => res.length > 0 && res.every((x) => x.ok);
+
+test('มัลติมิเตอร์ Ω: สายตามความยาว, จุดหลวม, โหลด, ฉนวนเสื่อม, ไม่ต่อ = OL', () => {
+  const s = level('lv7'), d = s.doc;
+  const cb = d.comps.find((c) => c.type === 'mcb'), cu = d.comps.find((c) => c.type === 'consumer_unit');
+  const p1 = by(d, 'P1'), p2 = by(d, 'P2');
+  const st = solve(d, { dead: true }).states;
+  const r1 = ohmTest(d, st, key(cb.id, 'L_out'), key(p1.id, 'L')).R;
+  assert.ok(r1 > 0.05 && r1 < 1, 'สาย L ไป P1: ' + r1);
+  const r2 = ohmTest(d, st, key(cb.id, 'L_out'), key(p2.id, 'L')).R;
+  assert.ok(Math.abs(r2 - r1 - 1) < 0.2, 'ผ่านจุดหลวมมาก 1 Ω: ' + r2);
+  const ins = ohmTest(d, st, key(p1.id, 'L'), key(cu.id, 'G1')).R;
+  assert.ok(Math.abs(ins - 50000) < 1000, 'ฉนวนเสื่อมมาก 0.05 MΩ: ' + ins);
+  assert.equal(ohmTest(d, st, key(p1.id, 'G'), key(p1.id, 'L')).R > 1e4, true);
+  p1.props.plugW = 1000;
+  const ld = ohmTest(d, st, key(p1.id, 'L'), key(p1.id, 'N'));
+  assert.ok(Math.abs(ld.R - 48.4) < 1 && !ld.viaSupply, 'เครื่อง 1000 W ≈ 48 Ω (MCB สับลง): ' + ld.R);
+  cb.state.on = true;
+  const sup = ohmTest(d, solve(d, { dead: true }).states, key(p1.id, 'L'), key(p1.id, 'N'));
+  assert.ok(sup.R < 1 && sup.viaSupply, 'MCB สับขึ้น: ค่าต่ำผ่านหม้อแปลงของการไฟฟ้า');
+  assert.equal(ohmTest(d, st, key(p1.id, 'L'), key(p1.id, 'L')).R, 0);
+});
+
+test('สายขาดใน: ไม่มีกระแส วัดโอห์มได้ OL แต่ตรวจแบบ/Load Schedule ยังนับว่าเดินสายไว้', () => {
+  const s = level('lv7'), d = s.doc;
+  const cb = d.comps.find((c) => c.type === 'mcb'); cb.state.on = true;
+  const p1 = by(d, 'P1'); p1.props.plugW = 1000;
+  const jb = by(d, 'JB1'); jb.props.loose = 'none';
+  const wL = d.wires.find((w) => w.to.c === p1.id && w.to.t === 'L');
+  delete wL.props.insul;
+  assert.ok(solve(d).comps[p1.id].on, 'ก่อนขาด P1 ทำงาน');
+  wL.props.cut = true;
+  const r = solve(d);
+  assert.equal(r.comps[p1.id].on, false, 'สายขาด: P1 ไม่ทำงาน');
+  assert.equal(probeVoltage(r, key(p1.id, 'L'), TRUE_EARTH) > 50, false);
+  p1.props.plugW = 0; cb.state.on = false; // ปลดโหลดและสับ MCB ลงก่อนวัด (ไม่งั้นจะวัดอ้อมผ่านโหลดและหม้อแปลง)
+  assert.equal(ohmTest(d, solve(d, { dead: true }).states, key(wL.from.c, wL.from.t), key(p1.id, 'L')).R, Infinity);
+  p1.props.plugW = 1000; cb.state.on = true;
+  assert.ok(!solve(d).warnings.some((w) => w.includes('P1') && w.includes('สายดิน')), 'ไม่เตือนสายดินเพราะเดินสายไว้ครบ');
+});
+
+test('เซนเซอร์จับความเคลื่อนไหว: ต่อเมื่อมีคน + มีไฟเลี้ยง (+ ช่วงมืดถ้าตั้งไว้)', () => {
+  const s = level('lv8'), d = s.doc;
+  const c2 = d.comps.filter((c) => c.type === 'mcb')[1], cu = d.comps.find((c) => c.type === 'consumer_unit'), h1 = by(d, 'H1');
+  const ms = s.addComp('motion_sw', 2000, 2000, 0, {});
+  const W = (a, ta, b, tb, type) => s.addWire({ c: a.id, t: ta }, { c: b.id, t: tb }, [], { type, size: 1.5, length: 5 });
+  W(c2, 'L_out', ms, 'L_in', 'L'); W(cu, 'N4', ms, 'N', 'N'); W(ms, 'L_out', h1, 'L', 'SWG'); W(cu, 'N5', h1, 'N', 'N');
+  assert.equal(solve(d).comps[h1.id].on, false, 'ไม่มีคน: ดับ');
+  const m = new Set([ms.id]);
+  assert.equal(solve(d, { motion: m }).comps[h1.id].on, true, 'มีคน: ติด');
+  assert.equal(solve(d, { motion: m, dead: true }).comps[h1.id].on, false, 'หยุดจ่ายไฟ: ดับ');
+  ms.props.dark = 'yes';
+  d.clock = 12 * 60; assert.equal(solve(d, { motion: m }).comps[h1.id].on, false, 'เฉพาะตอนมืด 12:00: ดับ');
+  d.clock = 20 * 60; assert.equal(solve(d, { motion: m }).comps[h1.id].on, true, 'เฉพาะตอนมืด 20:00: ติด');
+  d.wires = d.wires.filter((w) => !(w.to.c === ms.id && w.to.t === 'N'));
+  const r = solve(d, { motion: m });
+  assert.equal(r.comps[h1.id].on, false, 'ไม่ต่อ N: ไม่ทำงาน');
+  assert.ok(r.warnings.some((w) => w.startsWith(ms.label + ':')));
+});
+
+test('ด่าน 9: เลขโจทย์เดียวกันได้โจทย์เดียวกัน · 2–3 จุดเสียไม่ซ้ำวงจร · ชี้ถูกครบแล้วผ่านทุกข้อ (200 เลข)', () => {
+  const a = rng32(5), b = rng32(5);
+  assert.equal(a(), b());
+  assert.equal(JSON.stringify(level('lv9', { seed: 123 }).doc), JSON.stringify(level('lv9', { seed: 123 }).doc));
+  const types = new Set();
+  for (let seed = 1; seed <= 200; seed++) {
+    const s = level('lv9', { seed }), L = s.doc.lv9;
+    assert.equal(L.seed, seed);
+    assert.ok(L.faults.length >= 2 && L.faults.length <= 3, 'จำนวนจุดเสีย ' + seed);
+    L.faults.forEach((f) => types.add(f.type));
+    assert.equal(allOK(checkMode(s.doc, 'lv9')), false, 'เริ่มต้นยังไม่ผ่าน ' + seed);
+    // ชี้ผิด: สาย L ของเครื่องที่ไม่เกี่ยว
+    for (const f of L.faults) {
+      const t = f.accept.wires[0] ? { wire: f.accept.wires[0] } : { comp: f.accept.comps[0] };
+      const hit = lv9Point(s.doc, t);
+      assert.ok(hit && hit.id === f.id, 'ชี้ได้ ' + seed + ' ' + f.type);
+      s.record(); lv9Fix(s, hit);
+      assert.equal(lv9Point(s.doc, t), null, 'ชี้ซ้ำไม่นับ');
+    }
+    const res = checkMode(s.doc, 'lv9');
+    assert.ok(allOK(res), seed + ': ' + res.filter((x) => !x.ok).map((x) => x.text).join(' | '));
+  }
+  assert.equal(types.size, 6, 'ครบ 6 ชนิดจุดเสีย');
+});
+
+test('ด่าน 9: จุดเสียแต่ละชนิดหาได้ด้วยเครื่องมือวัด', () => {
+  const find = (type) => { for (let seed = 1; seed < 400; seed++) { const s = level('lv9', { seed }); const f = s.doc.lv9.faults.find((x) => x.type === type); if (f) return { s, f }; } };
+  const on = (d) => { for (const c of d.comps) if (c.type === 'mcb') c.state.on = true; return solve(d); };
+  { // สวิตช์ตัดสาย N: ปิด S1 แล้วขั้ว L ของหลอดยังมีไฟ (ไขควงติด)
+    const { s } = find('swOnN'); const d = s.doc; by(d, 'S1').state.on = false;
+    assert.ok(probeVoltage(on(d), key(by(d, 'H1').id, 'L'), TRUE_EARTH) > 200);
+  }
+  { // L-N สลับ: ขั้ว N ของเต้ารับมีไฟ
+    const { s, f } = find('swapLN'); const d = s.doc; const p = d.comps.find((c) => c.id === f.accept.comps[0]);
+    const r = on(d); assert.ok(probeVoltage(r, key(p.id, 'N'), TRUE_EARTH) > 200 && probeVoltage(r, key(p.id, 'L'), TRUE_EARTH) < 50);
+  }
+  { // สายดินขาด: วัดเสียงต่อเนื่องจากขา G ไปบาร์ G = OL
+    const { s, f } = find('earthOff'); const d = s.doc; const dev = d.comps.find((c) => c.id === f.accept.comps[0]), cu = d.comps.find((c) => c.type === 'consumer_unit');
+    assert.equal(ohmTest(d, solve(d, { dead: true }).states, key(dev.id, 'G'), key(cu.id, 'G1')).R, Infinity);
+  }
+  { // ฉนวนเสื่อม: เครื่องวัดฉนวนต่ำกว่า 1 MΩ
+    const { s, f } = find('insul'); const d = s.doc; const w = d.wires.find((x) => x.id === f.accept.wires[0]), cu = d.comps.find((c) => c.type === 'consumer_unit');
+    for (const c of d.comps) { if (c.type === 'socket') c.props.plugW = 0; if (c.type === 'load') c.props.W = 0; if (c.type === 'switch1') c.state.on = false; }
+    assert.ok(insulationTest(d, solve(d, { dead: true }).states, key(w.from.c, w.from.t), key(cu.id, 'G1')).R < 1e6);
+  }
+});

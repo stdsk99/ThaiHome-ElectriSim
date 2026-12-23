@@ -1,13 +1,13 @@
 // main.js — จุดเริ่มโปรแกรม: เชื่อมข้อมูล แกนจำลอง หน้าจอ และปุ่มต่าง ๆ เข้าด้วยกัน
 import { Store, emptyDoc } from './model.js';
-import { DEFS, LOAD_KINDS, termWorld, docClock, fmtHM, MEGGER_V, INSUL_PASS_MOHM, INSUL_GOOD_MOHM, EARTH_PASS_OHM } from './catalog.js';
-import { solve, changedStates, probeVoltage, insulationTest, key, TRUE_EARTH } from './solver.js';
+import { DEFS, LOAD_KINDS, termWorld, docClock, fmtHM, MEGGER_V, INSUL_PASS_MOHM, INSUL_GOOD_MOHM, EARTH_PASS_OHM, TESTER_V, BEEP_OHM, MOTION_HOLD } from './catalog.js';
+import { solve, changedStates, probeVoltage, insulationTest, ohmTest, key, TRUE_EARTH } from './solver.js';
 import { renderBoard, renderOverlay } from './render.js';
 import { Editor } from './editor.js';
 import { gridSet, loadGrid, saveGrid, GRID_SIZES } from './gridset.js';
 import { buildPalette, renderProperties } from './panels.js';
 import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
-import { MODES, newSandbox, setupMode, checkMode, modeById } from './levels.js';
+import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX } from './levels.js';
 import { renderLoadSchedule } from './loadschedule.js';
 
 const $ = (s) => document.querySelector(s);
@@ -32,7 +32,8 @@ const viewport = $('#viewport');
 const layers = { comps: $('#layer-comps'), wires: $('#layer-wires'), terms: $('#layer-terms') };
 const overlayLayer = $('#layer-overlay');
 // powered: ปุ่ม "จ่ายไฟ" / "หยุดจ่ายไฟ" (ไม่บันทึกในไฟล์ · เปิดโปรแกรม/กระดานใหม่/ด่าน/นำเข้า เริ่มที่ "ไม่มีไฟ")
-const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null, powered: false };
+// motion: เซนเซอร์จับความเคลื่อนไหวที่กำลังตรวจพบคน (id → วินาทีที่เหลือ) ไม่บันทึกในไฟล์ เปิดใหม่ = ไม่มีคน
+const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null, powered: false, motion: new Map() };
 let sim = null;
 let tab = 'board';
 let faultTimer = null;
@@ -40,7 +41,8 @@ const log = [];
 
 // ---------- จำลองไฟฟ้า ----------
 function simulate() {
-  sim = solve(store.doc, { deferThermal: true, dead: !ui.powered });
+  for (const id of [...ui.motion.keys()]) if (!store.comp(id)) ui.motion.delete(id);
+  sim = solve(store.doc, { deferThermal: true, dead: !ui.powered, motion: new Set(ui.motion.keys()) });
   sim.warnings.unshift(...store.layoutWarnings());
   for (const id of Object.keys(ui.heat)) if (!store.comp(id)) delete ui.heat[id];
   for (const id of changedStates(store.doc, sim)) store.comp(id).state = sim.states[id];
@@ -114,6 +116,17 @@ function tickThermal(dt) {
   if (changed) renderBoard(layers, store, sim, ui); // วาดเฉพาะกระดาน (ไม่รบกวนช่องที่กำลังพิมพ์ในแผง Properties)
 }
 setInterval(() => { if ((sim?.overloads || []).length || Object.keys(ui.heat).length) tickThermal(0.25); }, 250);
+// เซนเซอร์จับความเคลื่อนไหว: นับถอยหลังเวลาเปิดค้าง (วินาทีจริง) หมดเวลา = หน้าสัมผัสตัด
+function tickMotion(dt) {
+  if (!ui.motion.size) return;
+  let expired = false;
+  for (const [id, t] of ui.motion) {
+    const left = t - dt;
+    if (left <= 0) { ui.motion.delete(id); expired = true; } else ui.motion.set(id, left);
+  }
+  if (expired) refresh({ save: false }); else renderBoard(layers, store, sim, ui);
+}
+setInterval(() => tickMotion(0.25), 250);
 
 // ข้อความอธิบายเหตุการณ์ทริป
 function eventText(ev, c, where) {
@@ -128,7 +141,18 @@ function eventText(ev, c, where) {
   }
 }
 
-// ---------- เครื่องมือวัด (แคลมป์ / โวลต์มิเตอร์) ----------
+// ---------- เครื่องมือวัด (แคลมป์ / มัลติมิเตอร์ / ไขควงเช็คไฟ ฯลฯ) ----------
+let audio = null, ohmCache = null;
+function beepSound() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    audio ||= new AC();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 2400; g.gain.value = 0.06;
+    o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + 0.18);
+  } catch { /* ไม่มีเสียงก็ไม่เป็นไร */ }
+}
 function updateProbe() {
   const el = $('#probe');
   const pr = editor.mode === 'probe' ? editor.probe : null;
@@ -138,7 +162,7 @@ function updateProbe() {
   const name = (t) => { const c = store.comp(t.c); return c ? `${c.label} · ${termWorld(c, t.t)?.label}` : '?'; };
   let big = '—', sub = '';
   const ref = (t) => { const c = store.comp(t.c); return c && DEFS[c.type].earth ? TRUE_EARTH : key(t.c, t.t); };
-  const TITLE = { clamp: 'แคลมป์มิเตอร์', volt: 'โวลต์มิเตอร์', insul: `เครื่องวัดฉนวน ${MEGGER_V} V`, earth: 'เครื่องวัดความต้านทานดิน' };
+  const TITLE = { clamp: 'แคลมป์มิเตอร์', volt: 'มัลติมิเตอร์', insul: `เครื่องวัดฉนวน ${MEGGER_V} V`, earth: 'เครื่องวัดความต้านทานดิน', tester: 'ไขควงเช็คไฟ', point: 'ชี้จุดเสีย (ด่าน 9)' };
   if (pr.kind === 'insul') {
     if (!pr.a) sub = 'สับเบรกเกอร์ของวงจรลงก่อน แล้วคลิกขั้วที่ 1 (LINE)';
     else if (!pr.b) sub = `LINE: ${name(pr.a)} — คลิกขั้วที่ 2 (EARTH) เช่น บาร์ G หรือขา G`;
@@ -166,6 +190,21 @@ function updateProbe() {
       big = `${R.toFixed(R >= 10 ? 0 : 1)} Ω`; pr.text = big;
       sub = `<b class="${pass ? 'probe-ok' : 'probe-bad'}">${pass ? 'ผ่าน' : 'ไม่ผ่าน'} (เกณฑ์ ≤ ${EARTH_PASS_OHM} Ω)</b> · ${name({ c: rod.id, t: 'E' })}${pass ? '' : ' · ตอกหลักดินเพิ่มหรือใช้หลักดินที่ยาวขึ้น แล้วตั้งค่า R ใหม่ที่ Properties ของหลักดิน'}`;
     }
+  } else if (pr.kind === 'point') {
+    big = pr.res === 'hit' ? 'ถูกต้อง' : pr.res === 'miss' ? 'ยังไม่ใช่' : pr.res === 'again' ? 'ซ่อมแล้ว' : '—';
+    sub = pr.msg || 'คลิกสายหรืออุปกรณ์ที่คิดว่าเสีย · ชี้ผิดจะนับไว้';
+  } else if (pr.kind === 'tester') {
+    // ไขควงเช็คไฟ: หลอดนีออนติดเมื่อจุดที่แตะมีแรงดันเทียบดินเกินเกณฑ์ (ใช้แรงดันที่คำนวณไว้แล้ว ไม่คำนวณใหม่)
+    if (!pr.a) { sub = 'แตะขั้วที่ต้องการดูว่ามีไฟไหม'; pr.lit = false; }
+    else {
+      const v = ui.powered ? probeVoltage(sim, ref(pr.a), TRUE_EARTH) : 0;
+      pr.lit = v !== null && v > TESTER_V;
+      big = pr.lit ? 'หลอดติด' : 'ไม่ติด';
+      sub = `${name(pr.a)} · ` + (pr.lit
+        ? 'จุดนี้มีไฟ · ไขควงบอกได้แค่มีไฟหรือไม่มีไฟ ถ้าต้องการค่าแรงดันให้ใช้มัลติมิเตอร์ (V)'
+        : (ui.powered ? 'ไม่พบไฟที่จุดนี้' : 'หยุดจ่ายไฟอยู่ จึงไม่พบไฟ') + ' · ก่อนจับสายจริงควรยืนยันด้วยมัลติมิเตอร์อีกครั้ง')
+        + ` (ติดเมื่อแรงดันเทียบดินเกินราว ${TESTER_V} V เป็นค่าที่ตั้งเอง)`;
+    }
   } else if (pr.kind === 'clamp') {
     const w = pr.wire && store.wire(pr.wire);
     if (!w) { sub = 'คลิกที่สายไฟเพื่อหนีบแคลมป์'; pr.text = ''; }
@@ -177,9 +216,12 @@ function updateProbe() {
       pr.text = big;
     }
   } else {
+    // มัลติมิเตอร์: V = แรงดัน (เหมือนโวลต์มิเตอร์เดิม) · R = ความต้านทาน · beep = เสียงต่อเนื่อง (สองแบบหลังวัดได้เฉพาะจุดที่ไม่มีไฟ)
+    const mm = editor.mmMode || 'V';
+    pr.beep = false;
     if (!pr.a) sub = 'คลิกขั้วแรก (สายวัดสีแดง)';
     else if (!pr.b) sub = `แดง: ${name(pr.a)} — คลิกขั้วที่สอง (สายวัดสีดำ)`;
-    else {
+    else if (mm === 'V') {
       if (!ui.powered) {
         big = '0.0 V';
         sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)} · หยุดจ่ายไฟอยู่ ไม่มีแรงดัน — กด "▶ จ่ายไฟ" เพื่อวัดค่าจริง`;
@@ -188,19 +230,47 @@ function updateProbe() {
         big = v === null ? 'OL' : `${v.toFixed(1)} V`;
         sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${v === null ? ' · จุดลอย ไม่ได้ต่อกับวงจร' : ''}`;
       }
+    } else {
+      const ka = ref(pr.a), kb = ref(pr.b);
+      const vs = ui.powered ? [probeVoltage(sim, ka, TRUE_EARTH), probeVoltage(sim, kb, TRUE_EARTH), probeVoltage(sim, ka, kb)] : [];
+      if (vs.some((v) => v !== null && v > 50)) {
+        big = 'มีไฟ!';
+        sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)} · ห้ามวัดโอห์มหรือเสียงต่อเนื่องตอนมีไฟ (มิเตอร์อาจเสียหาย) — สับเบรกเกอร์ลง หรือกด "■ หยุดจ่ายไฟ" ก่อน`;
+      } else {
+        // คำนวณใหม่เฉพาะเมื่องานเปลี่ยน (sim ใหม่) หรือย้ายปลายวัด — กล่องผลวัดวาดใหม่ทุกครั้งที่ขยับเมาส์
+        if (!(ohmCache && ohmCache.sim === sim && ohmCache.k === ka + '|' + kb)) ohmCache = { sim, k: ka + '|' + kb, ...ohmTest(store.doc, sim?.states || {}, ka, kb) };
+        const { R, viaSupply } = ohmCache;
+        const supNote = viaSupply ? ' · ค่านี้วัดผ่านหม้อแปลงของการไฟฟ้า เพราะเบรกเกอร์ยังสับขึ้น ให้สับเบรกเกอร์ของวงจรลงก่อนวัด' : '';
+        big = !Number.isFinite(R) || R >= 20e6 ? 'OL' : R >= 1e6 ? `${(R / 1e6).toFixed(2)} MΩ` : R >= 1000 ? `${(R / 1000).toFixed(R >= 1e4 ? 1 : 2)} kΩ` : `${R.toFixed(R >= 100 ? 0 : R >= 10 ? 1 : 2)} Ω`;
+        if (mm === 'beep') {
+          pr.beep = Number.isFinite(R) && R <= BEEP_OHM;
+          sub = `<b class="${pr.beep ? 'probe-ok' : 'probe-bad'}">${pr.beep ? 'ปี๊บ — ต่อถึงกัน' : 'เงียบ — ไม่ต่อถึงกัน'}</b> · แดง: ${name(pr.a)} · ดำ: ${name(pr.b)} (ดังเมื่อ ≤ ${BEEP_OHM} Ω เป็นค่าที่ตั้งเอง)${supNote}`;
+          if (pr.beep && pr.beepKey !== ka + '|' + kb) beepSound();
+        } else sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${big === 'OL' ? ' · ไม่ต่อถึงกัน (เกินช่วงวัด)' : ''} · ค่าหลอดและเครื่องใช้คิดจากกำลังไฟตอนทำงาน${supNote}`;
+        pr.beepKey = pr.beep ? ka + '|' + kb : null;
+      }
     }
+    pr.text = pr.b ? big : '';
   }
   // ข้อความย่อยมาจากชื่ออุปกรณ์ที่ผู้ใช้ตั้งเอง: escape ก่อน แล้วคืนเฉพาะป้ายผ่าน/ไม่ผ่านที่โปรแกรมสร้าง
   const safe = sub.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/&lt;b class="(probe-ok|probe-bad)">/g, '<b class="$1">').replace(/&lt;\/b>/g, '</b>');
-  el.innerHTML = `<div class="probe-title">${TITLE[pr.kind]}</div>
+  const MM = [['V', 'V ~ แรงดัน'], ['R', 'Ω โอห์ม'], ['beep', '♪ ต่อเนื่อง']];
+  const modes = pr.kind === 'volt' ? `<div class="mm-modes">${MM.map(([k, l]) => `<button class="tb ${(editor.mmMode || 'V') === k ? 'active' : ''}" data-mm="${k}">${l}</button>`).join('')}</div>` : '';
+  el.innerHTML = `<div class="probe-title">${TITLE[pr.kind]}</div>${modes}
     <div class="probe-big">${big}</div><div class="probe-sub">${safe}</div>
     <button class="tb" id="probe-close">ปิด (Esc)</button>`;
   $('#probe-close').onclick = () => editor.cancel();
+  el.querySelectorAll('[data-mm]').forEach((b) => b.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    editor.mmMode = b.dataset.mm;
+    refresh({ solve: false, save: false });
+  }));
 }
 
 // ---------- วาดทุกส่วนใหม่ ----------
 function refresh(opts = {}) {
   if (opts.solve !== false) simulate();
+  ui.hideFaults = store.doc.mode === 'lv9'; // ด่านหาจุดเสีย: ไม่วงขั้วที่หลวมในกล่องพักสาย
   applyView();
   updateProbe();
   renderBoard(layers, store, sim, ui);
@@ -213,6 +283,7 @@ function refresh(opts = {}) {
   $('#btn-volt').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'volt');
   $('#btn-insul').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'insul');
   $('#btn-earth').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'earth');
+  $('#btn-tester').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'tester');
   const t = docClock(store.doc);
   if (document.activeElement !== $('#clock')) $('#clock').value = String(t);
   $('#clock-txt').textContent = fmtHM(t);
@@ -323,6 +394,11 @@ const actions = {
       c.state = { ...c.state, pos: c.state.pos === 'cross' ? 'straight' : 'cross' };
       addLog(`${c.label} สลับเป็นท่า${c.state.pos === 'cross' ? 'ไขว้' : 'ตรง'}`);
       refresh();
+    } else if (def.toggle === 'motion') {
+      // จำลองคนเดินผ่าน (ไม่บันทึกในไฟล์ ไม่ย้อนด้วย Ctrl+Z) · คลิกซ้ำระหว่างนับ = เริ่มนับใหม่
+      ui.motion.set(c.id, Number(c.props.hold) || MOTION_HOLD);
+      addLog(`${c.label} ตรวจพบคนเดินผ่าน`);
+      refresh({ save: false });
     } else if (c.type === 'meter' && c.state.blown) {
       actions.setState(c, { blown: false });
     }
@@ -385,6 +461,7 @@ const editor = new Editor(svg, store, {
   view: (save) => { applyView(); if (save) autosave(store); },
   toggleSnap: () => setGrid({ snap: !gridSet.snap }, gridMsg),
   togglePower: () => setPower(!ui.powered),
+  pointFault: (t) => pointFault(t),
   cursor: (p) => { $('#coords').textContent = `x ${p[0] / 20} · y ${p[1] / 20}`; },
 });
 
@@ -435,7 +512,7 @@ panels.mq.addEventListener?.('change', () => { panels.close(); });
 // ---------- แถบเครื่องมือ ----------
 $('#btn-new').addEventListener('click', () => {
   if (!confirm('เริ่มกระดานใหม่? งานบนกระดานตอนนี้จะหายไป (Export เก็บไว้ก่อนได้)')) return;
-  newSandbox(store); editor.cancel(); ui.mission = null; setPower(false, { quiet: true }); modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่ (ยังไม่จ่ายไฟ)');
+  newSandbox(store); editor.cancel(); ui.mission = null; ui.motion.clear(); setPower(false, { quiet: true }); modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่ (ยังไม่จ่ายไฟ)');
 });
 $('#btn-power').addEventListener('click', (e) => { e.currentTarget.blur(); setPower(!ui.powered); });
 $('#btn-export').addEventListener('click', () => { exportJSON(store); status('ดาวน์โหลดไฟล์ .json แล้ว'); });
@@ -445,13 +522,14 @@ $('#file-import').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     const doc = await importJSON(f);
-    store.replaceDoc(doc); migrateDoc(); editor.cancel(); ui.mission = null; setPower(false, { quiet: true }); modeSel.value = modeById(store.doc.mode).id; fitView(); refresh();
+    store.replaceDoc(doc); migrateDoc(); editor.cancel(); ui.mission = null; ui.motion.clear(); setPower(false, { quiet: true }); modeSel.value = modeById(store.doc.mode).id; fitView(); refresh();
     addLog(`นำเข้าไฟล์ ${f.name} (ยังไม่จ่ายไฟ)`); status('นำเข้าไฟล์เรียบร้อย — กด "▶ จ่ายไฟ" (P) เมื่อพร้อมทดสอบ');
   } catch (err) { toast('นำเข้าไม่ได้: ' + err.message, 'danger'); }
 });
 $('#btn-clamp').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'clamp' ? editor.cancel() : editor.startProbe('clamp')));
 $('#btn-volt').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'volt' ? editor.cancel() : editor.startProbe('volt')));
 $('#btn-insul').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'insul' ? editor.cancel() : editor.startProbe('insul')));
+$('#btn-tester').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'tester' ? editor.cancel() : editor.startProbe('tester')));
 $('#btn-earth').addEventListener('click', () => (editor.mode === 'probe' && editor.probe.kind === 'earth' ? editor.cancel() : editor.startProbe('earth')));
 // นาฬิกาจำลอง (ใช้กับสวิตช์แสงแดด/ตั้งเวลา) บันทึกไปกับไฟล์งาน
 $('#clock').addEventListener('input', (e) => { store.doc.clock = Number(e.target.value); refresh(); });
@@ -472,10 +550,10 @@ modeSel.addEventListener('change', () => {
   if (!confirm(`เริ่ม "${modeById(id).name}"? งานบนกระดานตอนนี้จะถูกแทนที่ (กด "ส่งออก" เก็บไว้ก่อนได้)`)) { modeSel.value = modeById(store.doc.mode).id; return; }
   startMode(id);
 });
-function startMode(id) {
-  setupMode(store, id);
+function startMode(id, opts = {}) {
+  setupMode(store, id, opts);
   modeSel.value = modeById(id).id;
-  editor.cancel(); ui.mission = null; setPower(false, { quiet: true });
+  editor.cancel(); ui.mission = null; ui.motion.clear(); setPower(false, { quiet: true });
   fitView(); refresh();
   addLog(`เริ่ม ${modeById(id).name} (ยังไม่จ่ายไฟ)`);
   status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)' : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
@@ -493,6 +571,7 @@ function renderMission() {
   el.innerHTML = `<div class="panel-title">โจทย์</div><div class="mission-body">
     <div class="mission-name">${esc(mode.name)}</div>
     <ol class="brief">${mode.brief.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>
+    ${mode.id === 'lv9' ? lv9Box(esc) : ''}
     <div class="btn-row"><button class="btn primary" id="btn-check">ตรวจคำตอบ</button><button class="btn" id="btn-restart">เริ่มด่านนี้ใหม่</button></div>
     ${m ? `${pass ? '<div class="pass-banner">ผ่านด่าน! ทุกข้อถูกต้อง</div>' : ''}
       <ul class="results">${m.results.map((r) => `<li class="${r.ok ? 'ok' : 'bad'}"><span>${r.ok ? '✓' : '✗'}</span><div>${esc(r.text)}${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</div></li>`).join('')}</ul>
@@ -505,7 +584,47 @@ function renderMission() {
     addLog(`ตรวจคำตอบ ${mode.name}: ผ่าน ${ok}/${results.length} ข้อ`, ok === results.length ? '' : 'warn');
     renderMission();
   };
-  $('#btn-restart').onclick = () => { if (confirm('เริ่มด่านนี้ใหม่? งานที่ทำไว้จะหายไป')) startMode(mode.id); };
+  $('#btn-restart').onclick = () => { if (confirm('เริ่มด่านนี้ใหม่? งานที่ทำไว้จะหายไป')) startMode(mode.id, mode.id === 'lv9' ? { seed: store.doc.lv9?.seed } : {}); };
+  if (mode.id === 'lv9') {
+    const go = (seed) => { if (confirm(`เริ่มโจทย์เลข ${seed}? งานในด่านนี้จะหายไป`)) startMode('lv9', { seed }); };
+    $('#lv9-go').onclick = () => { const s = lv9Seed($('#lv9-seed').value); if (!s) { status(`ใส่เลขโจทย์ 1–${LV9_SEED_MAX}`, 'warn'); return; } go(s); };
+    $('#lv9-rand').onclick = () => go(1 + Math.floor(Math.random() * LV9_SEED_MAX));
+    $('#lv9-point').onclick = (e) => { e.currentTarget.blur(); if (editor.mode === 'probe' && editor.probe?.kind === 'point') editor.cancel(); else editor.startProbe('point'); };
+  }
+}
+
+// ด่าน 9: เลขโจทย์ ปุ่มชี้จุดเสีย และจุดที่หาเจอแล้ว
+function lv9Box(esc) {
+  const L = store.doc.lv9;
+  if (!L) return '<div class="warn-box">ไม่พบข้อมูลโจทย์ — กด "สุ่มโจทย์ใหม่"</div><div class="btn-row"><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button><input id="lv9-seed" hidden><button id="lv9-go" hidden></button><button id="lv9-point" hidden></button></div>';
+  const found = L.faults.filter((f) => L.found.includes(f.id));
+  const pointing = editor.mode === 'probe' && editor.probe?.kind === 'point';
+  return `<div class="lv9-box">
+    <div class="kv"><span>เลขโจทย์</span><b>${esc(L.seed)}</b></div>
+    <div class="btn-row lv9-seed"><input id="lv9-seed" type="number" min="1" max="${LV9_SEED_MAX}" value="${esc(L.seed)}" title="ครูใส่เลขเดียวกันให้ทั้งห้อง จะได้โจทย์เดียวกัน"><button class="btn" id="lv9-go">ใช้เลขนี้</button><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button></div>
+    <div class="kv"><span>ความคืบหน้า</span><b>เจอแล้ว ${found.length} จาก ${L.faults.length} จุด · ชี้ผิด ${Number(L.wrong) || 0} ครั้ง</b></div>
+    <button class="btn ${pointing ? 'primary' : ''} lv9-point" id="lv9-point">${pointing ? 'เลิกชี้จุดเสีย (Esc)' : 'ชี้จุดเสีย'}</button>
+    ${found.length ? `<ul class="results">${found.map((f) => `<li class="ok"><span>✓</span><div>${esc(f.text)}</div></li>`).join('')}</ul>` : ''}
+  </div>`;
+}
+function pointFault(t) {
+  const pr = editor.probe, L = store.doc.lv9;
+  if (!pr || !L) return;
+  const hit = lv9Point(store.doc, t);
+  if (hit) {
+    store.record(); lv9Fix(store, hit);
+    const left = L.faults.length - L.found.length;
+    pr.res = 'hit'; pr.msg = `${hit.text} — ซ่อมให้แล้ว · ${left ? `เหลืออีก ${left} จุด` : 'ครบทุกจุดแล้ว กด "ตรวจคำตอบ"'}`;
+    addLog(`ชี้จุดเสียถูก: ${hit.text} (ซ่อมแล้ว)`);
+  } else if (lv9AlreadyFound(store.doc, t)) {
+    pr.res = 'again'; pr.msg = 'จุดนี้ซ่อมไปแล้ว (ไม่นับเป็นชี้ผิด)';
+  } else {
+    L.wrong = (Number(L.wrong) || 0) + 1;
+    const nm = t.wire ? (() => { const w = store.wire(t.wire); return w ? `สาย ${store.comp(w.from.c)?.label} → ${store.comp(w.to.c)?.label}` : 'สายนี้'; })() : store.comp(t.comp)?.label || 'จุดนี้';
+    pr.res = 'miss'; pr.msg = `${nm} ยังไม่ใช่จุดเสีย (ชี้ผิดครั้งที่ ${L.wrong}) · วัดเพิ่มก่อนชี้`;
+    addLog(`ชี้จุดเสียผิด: ${nm}`, 'warn');
+  }
+  refresh();
 }
 
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {
