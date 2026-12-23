@@ -463,9 +463,13 @@ body.touch-ui .sb-btn, body.touch-ui .grid-box select { min-height: 32px; paddin
 /* ปุ่มพับ/เปิดแผง: แสดงเมื่อจอแคบ หรือเมื่อใช้นิ้วบนจอสัมผัส */
 @media (max-width: 1099px) { .panel-tog { display: block; } }
 body.touch-ui .panel-tog { display: block; }
-.panel-tog { position: absolute; top: 50%; transform: translateY(-50%); z-index: 7; min-width: 34px; min-height: 48px; padding: 6px 8px; border: 1px solid #435468; background: rgba(31, 42, 55, .9); color: #fff; font-size: 13px; line-height: 1.25; cursor: pointer; touch-action: manipulation; box-shadow: 0 2px 8px rgba(0,0,0,.2); white-space: nowrap; }
+.panel-tog { position: absolute; top: 8px; z-index: 7; min-width: 44px; min-height: 44px; padding: 6px 10px; border: 1px solid #435468; background: rgba(31, 42, 55, .9); color: #fff; font-size: 13px; line-height: 1.25; cursor: pointer; touch-action: manipulation; box-shadow: 0 2px 8px rgba(0,0,0,.2); white-space: nowrap; }
 .tog-left { left: 0; border-left: 0; border-radius: 0 10px 10px 0; }
 .tog-right { right: 0; border-right: 0; border-radius: 10px 0 0 10px; }
+/* ปุ่มพับแผงอยู่มุมบนซ้าย/ขวาของกระดาน: เลื่อนแถบปุ่มนิ้วและป้ายสถานะไฟลงมาใต้ปุ่ม */
+@media (max-width: 1099px) { .power-badge { top: 64px; } }
+body.touch-ui .touchbar:not([hidden]) { top: 64px; }
+body.touch-ui .power-badge { top: 64px; }
 .panel-tog:hover { background: #2f3d4d; }
 /* แผงข้างแบบพับได้ (จอแคบ 800–1099 px หรือจอสัมผัส): กดพับแล้วกระดานกว้างขึ้น */
 @media (max-width: 1099px) and (min-width: 800px) {
