@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ThaiHome ElectriSim — จำลองตู้ Consumer Unit และวงจรไฟบ้าน 1 เฟส</title>
-  <link rel="stylesheet" href="./css/style.css?v=20261223e">
+  <link rel="stylesheet" href="./css/style.css?v=20261223f">
 </head>
 <body>
   <header class="topbar">
@@ -73,6 +73,7 @@
         <div class="statusbar"><span id="status"></span><span class="sb-right"><span class="grid-box"><label title="ขนาดกริดของสายไฟและอุปกรณ์นอกตู้ (px) · ในตู้ใช้กริด 20 เดิมเสมอ">กริด <select id="grid-size"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="40">40</option></select></label><button id="btn-snap" class="sb-btn" title="ดูดติดกริด เปิด/ปิด (G) · กด Alt ค้างขณะคลิกจุดหักมุมหรือลากอุปกรณ์ = ไม่ดูดติดชั่วคราว">ดูดติด</button><button id="btn-gridlines" class="sb-btn" title="แสดง/ซ่อนเส้นกริด">เส้นกริด</button></span><span id="coords" class="coords"></span></span></div>
       </div>
       <div id="probe" class="probe" hidden></div>
+      <div id="tut" class="tut" hidden></div>
       <div id="ls-view" hidden></div>
       <div id="toast"></div>
       <button id="tog-left" class="panel-tog tog-left" type="button" title="ซ่อน/แสดงแถบอุปกรณ์"></button>
@@ -91,6 +92,7 @@
   <script>
     if (location.protocol === 'file:') document.getElementById('file-warning').hidden = false;
   </script>
-  <script type="module" src="./js/main.js?v=20261223e"></script>
+  <script type="module" src="./js/main.js?v=20261223f"></script>
+  <div id="tut-arrow" class="tut-arrow" hidden aria-hidden="true"></div>
 </body>
 </html>
