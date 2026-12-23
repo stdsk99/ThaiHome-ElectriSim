@@ -491,4 +491,12 @@ body.touch-ui .panel-tog { display: block; }
   body.show-left .tog-left { left: min(280px, 82vw); z-index: 21; }
   body.show-right .tog-right { right: min(340px, 88vw); z-index: 21; }
   #status { flex-basis: 100%; }
+  /* แถบบนแบบกระชับ: ป้ายสถานะไฟมีบนกระดานอยู่แล้ว จึงซ่อนป้ายซ้ำบนแถบบน */
+  .topbar { column-gap: 4px; padding: 5px 6px; }
+  .topbar .pill { display: none; }
+  .topbar .tb { padding: 5px 6px; }
+  #mode { max-width: 110px; }
+  .tab { padding: 8px 5px; }
+  .clock-box { gap: 3px; }
+  #clock { width: 64px; }
 }
