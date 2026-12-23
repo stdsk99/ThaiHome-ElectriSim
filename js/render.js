@@ -403,6 +403,8 @@ export function renderBoard(layers, store, sim, ui) {
   const { doc } = store;
   const sel = store.selection;
   const fault = ui.fault || { wires: new Set(), comps: new Set() };
+  const hl = ui.hlSet; // ด่าน 9: วงจรที่เน้น (ส่วนอื่นจางลง)
+  layers.comps.ownerSVGElement?.classList.toggle('hl-on', !!hl);
 
   // อุปกรณ์ (ตู้วาดก่อนเพื่อให้อุปกรณ์ในตู้อยู่ด้านบน)
   const comps = [...doc.comps].sort((a, b) => (a.type === 'consumer_unit' ? -1 : 0) - (b.type === 'consumer_unit' ? -1 : 0));
@@ -416,7 +418,7 @@ export function renderBoard(layers, store, sim, ui) {
     const ty = def.terms(c.props).map((t) => t.y); // พิกัดภายในอุปกรณ์ (ป้ายหมุนตามอุปกรณ์ แต่ตัวอักษรตั้งตรง)
     const top = ty.some((y) => y < b.y + 1), bot = ty.some((y) => y > b.y + b.h - 1);
     const lp = c.type === 'consumer_unit' ? null : top && bot ? { x: b.x + b.w + 8, y: 4, a: 'start' } : top ? { x: b.x + b.w / 2, y: b.y + b.h + 16, a: 'middle' } : { x: b.x + b.w / 2, y: b.y - 8, a: 'middle' };
-    html += `<g class="comp ${selected ? 'selected' : ''} ${fault.comps.has(c.id) ? 'faulted' : ''}" data-comp="${esc(c.id)}" transform="translate(${c.x} ${c.y}) rotate(${c.rot || 0})">
+    html += `<g class="comp ${selected ? 'selected' : ''} ${fault.comps.has(c.id) ? 'faulted' : ''}${hl?.comps.has(c.id) ? ' hl' : ''}" data-comp="${esc(c.id)}" transform="translate(${c.x} ${c.y}) rotate(${c.rot || 0})">
       <rect x="${b.x - 4}" y="${b.y - 4}" width="${b.w + 8}" height="${b.h + 8}" rx="6" class="sel-box"/>
       ${drawShape(c, info, ui)}
       ${lp && !def.din ? `<text x="${lp.x}" y="${lp.y}" text-anchor="${lp.a}" class="small label" transform="rotate(${-(c.rot || 0)} ${lp.x} ${lp.y})">${esc(c.label)}</text>` : ''}
@@ -447,7 +449,7 @@ export function renderBoard(layers, store, sim, ui) {
     const st = sim?.wires[w.id] || {};
     const width = 2.5 + Math.log2(Number(w.props.size) || 1.5) * 0.9;
     const selected = sel?.kind === 'wire' && sel.id === w.id;
-    const cls = ['wire', st.live ? 'live' : '', st.I > 0.001 ? 'flow' : '', st.heat || '', fault.wires.has(w.id) ? 'fault' : '', selected ? 'selected' : '', ui.probeWire === w.id ? 'probed' : ''].join(' ');
+    const cls = ['wire', st.live ? 'live' : '', st.I > 0.001 ? 'flow' : '', st.heat || '', fault.wires.has(w.id) ? 'fault' : '', selected ? 'selected' : '', ui.probeWire === w.id ? 'probed' : '', hl?.wires.has(w.id) ? 'hl' : ''].join(' ');
     html += `<g class="${cls}" data-wire="${esc(w.id)}">
       <path d="${d}" class="wire-sel"/>
       <path d="${d}" class="wire-glow"/>
@@ -467,8 +469,13 @@ export function renderBoard(layers, store, sim, ui) {
       if (t.internal) continue; // ขั้วภายใน (L เข้าของลูกย่อยแบบเสียบ) ไม่มีจุดให้ต่อสาย
       const [rx, ry] = rotatePt(t.x, t.y, c.rot || 0);
       const pot = sim?.terminals[key(c.id, t.id)] || '';
-      html += `<circle cx="${c.x + rx}" cy="${c.y + ry}" r="5.5" class="term k-${t.kind} p-${pot}" data-term="${esc(c.id)}|${esc(t.id)}"><title>${esc(c.label)} · ${esc(t.label)}</title></circle>`;
+      html += `<circle cx="${c.x + rx}" cy="${c.y + ry}" r="5.5" class="term k-${t.kind} p-${pot}${hl?.comps.has(c.id) ? ' hl' : ''}" data-term="${esc(c.id)}|${esc(t.id)}"><title>${esc(c.label)} · ${esc(t.label)}</title></circle>`;
     }
+  }
+  // โหมดสอน: วงกลมกะพริบรอบจุดที่ลูกศรชี้ (ขนาดบนจอคงที่ไม่ขึ้นกับการซูม)
+  if (ui.tutMark) {
+    const k = 1 / (store.view?.zoom || 1);
+    html += `<g class="tut-ring" pointer-events="none"><circle cx="${ui.tutMark[0]}" cy="${ui.tutMark[1]}" r="${16 * k}" style="stroke-width:${3 * k}"/></g>`;
   }
   layers.terms.innerHTML = html;
 }

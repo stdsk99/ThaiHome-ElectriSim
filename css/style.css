@@ -550,3 +550,36 @@ body.touch-ui .power-badge { top: 64px; }
 .lv9-seed input { width: 80px; }
 .lv9-point { margin-top: 0; }
 #board.probing.pointing { cursor: crosshair; }
+
+/* ด่าน 9 ให้เข้าใจง่าย (23 ธ.ค.): ระดับ เน้นวงจร แปลผลวัด โหมดสอน */
+.lv9-ticket li[data-circ] { cursor: pointer; text-decoration: underline dotted #d97706; text-underline-offset: 3px; border-radius: 4px; padding: 1px 3px; }
+.lv9-ticket li[data-circ]:hover { background: #fef3c7; }
+.lv9-ticket li[data-circ].on { background: #fde68a; text-decoration: none; }
+.lv9-ticket li.handover { color: #4b5563; }
+.lv9-tip { font-size: 11px; color: #92400e; margin-top: 4px; }
+.lv9-hloff { float: right; font-size: 11px; border: 1px solid #d97706; background: #fff; color: #92400e; border-radius: 10px; padding: 0 8px; cursor: pointer; }
+.lv9-first { background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; padding: 8px; margin-bottom: 8px; font-size: 13px; color: #1e3a8a; }
+.lv9-first .btn-row { margin-top: 6px; }
+.lv9-lv { display: block; margin: 4px 0; } .lv9-lv select { font-size: 12px; }
+.lv9-seed .btn { padding-left: 8px; padding-right: 8px; }
+#board.hl-on .comp:not(.hl), #board.hl-on .wire:not(.hl), #board.hl-on .term:not(.hl), #board.hl-on .circuit-tag, #board.hl-on .strip-txt { opacity: .18; }
+#board.hl-on .comp[data-comp] { transition: opacity .15s; }
+.probe-explain { font-size: 13px; line-height: 1.45; background: #fef9c3; color: #3f3f1a; border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+.probe-explain b { color: #854d0e; }
+.tut { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(440px, max(260px, calc(100% - 320px))); background: #1e3a8a; color: #fff; border-radius: 12px; padding: 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.3); z-index: 6; font-size: 14px; line-height: 1.5; }
+.tut-h { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #bfdbfe; margin-bottom: 4px; }
+.tut-h b { color: #fde047; font-size: 13px; } .tut-h span { flex: 1; }
+.tut-x { background: none; border: 0; color: #bfdbfe; font-size: 16px; cursor: pointer; padding: 0 4px; }
+.tut-t.need { color: #fde047; }
+.tut .btn-row { margin-top: 8px; }
+.tut-target { outline: 3px solid #f97316 !important; outline-offset: 2px; animation: tutPulse 1.1s ease-in-out infinite; }
+@keyframes tutPulse { 50% { outline-color: #fdba74; box-shadow: 0 0 0 6px rgba(249,115,22,.25); } }
+.tut-arrow { position: fixed; z-index: 50; width: 0; height: 0; pointer-events: none; }
+.tut-arrow::before { content: ''; position: absolute; left: -14px; border: 14px solid transparent; }
+.tut-arrow.down::before { bottom: 0; border-top: 22px solid #f97316; border-bottom: 0; animation: tutBobD .8s ease-in-out infinite; }
+.tut-arrow.up::before { top: 0; border-bottom: 22px solid #f97316; border-top: 0; animation: tutBobU .8s ease-in-out infinite; }
+@keyframes tutBobD { 50% { transform: translateY(-8px); } }
+@keyframes tutBobU { 50% { transform: translateY(8px); } }
+.tut-ring circle { fill: rgba(249,115,22,.18); stroke: #f97316; animation: tutRing 1s ease-in-out infinite; }
+@keyframes tutRing { 50% { opacity: .35; } }
+.btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(.9); } /* ปุ่มหลักตอนชี้เมาส์: ตัวอักษรขาวยังอ่านได้ */

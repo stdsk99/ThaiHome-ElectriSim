@@ -2,12 +2,13 @@
 import { Store, emptyDoc } from './model.js';
 import { DEFS, LOAD_KINDS, termWorld, docClock, fmtHM, MEGGER_V, INSUL_PASS_MOHM, INSUL_GOOD_MOHM, EARTH_PASS_OHM, TESTER_V, BEEP_OHM, MOTION_HOLD } from './catalog.js';
 import { solve, changedStates, probeVoltage, insulationTest, ohmTest, key, TRUE_EARTH } from './solver.js';
-import { renderBoard, renderOverlay } from './render.js';
+import { renderBoard, renderOverlay, wirePoints } from './render.js';
 import { Editor } from './editor.js';
 import { gridSet, loadGrid, saveGrid, GRID_SIZES } from './gridset.js';
 import { buildPalette, renderProperties } from './panels.js';
 import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
-import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Upgrade, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER } from './levels.js';
+import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Upgrade, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER, LV9_LEVELS, LV9_PARTS, lv9Level } from './levels.js';
+import { explainTester, explainVolt, explainOhm, TUT_STEPS, tutAdvance, tutNeed } from './lv9help.js';
 import { renderLoadSchedule } from './loadschedule.js';
 
 const $ = (s) => document.querySelector(s);
@@ -34,7 +35,8 @@ const layers = { comps: $('#layer-comps'), wires: $('#layer-wires'), terms: $('#
 const overlayLayer = $('#layer-overlay');
 // powered: ปุ่ม "จ่ายไฟ" / "หยุดจ่ายไฟ" (ไม่บันทึกในไฟล์ · เปิดโปรแกรม/กระดานใหม่/ด่าน/นำเข้า เริ่มที่ "ไม่มีไฟ")
 // motion: เซนเซอร์จับความเคลื่อนไหวที่กำลังตรวจพบคน (id → วินาทีที่เหลือ) ไม่บันทึกในไฟล์ เปิดใหม่ = ไม่มีคน
-const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null, powered: false, motion: new Map() };
+// hl: วงจรที่เน้นบนกระดาน (ด่าน 9 แตะข้อในใบแจ้งซ่อม) · tut: สิ่งที่ทำแล้วในโหมดสอน (ไม่บันทึกในไฟล์)
+const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null, powered: false, motion: new Map(), hl: null, hlSet: null, tut: {} };
 let sim = null;
 let tab = 'board';
 let faultTimer = null;
@@ -163,6 +165,8 @@ function updateProbe() {
   const name = (t) => { const c = store.comp(t.c); return c ? `${c.label} · ${termWorld(c, t.t)?.label}` : '?'; };
   let big = '—', sub = '';
   const ref = (t) => { const c = store.comp(t.c); return c && DEFS[c.type].earth ? TRUE_EARTH : key(t.c, t.t); };
+  const lv9 = store.doc.mode === 'lv9' && !!store.doc.lv9;
+  let exp = ''; // ด่าน 9: คำอธิบายผลวัดเป็นภาษาง่าย
   const TITLE = { clamp: 'แคลมป์มิเตอร์', volt: 'มัลติมิเตอร์', insul: `เครื่องวัดฉนวน ${MEGGER_V} V`, earth: 'เครื่องวัดความต้านทานดิน', tester: 'ไขควงเช็คไฟ', point: 'ชี้จุดเสีย (ด่าน 9)' };
   if (pr.kind === 'insul') {
     if (!pr.a) sub = 'สับเบรกเกอร์ของวงจรลงก่อน แล้วคลิกขั้วที่ 1 (LINE)';
@@ -205,7 +209,13 @@ function updateProbe() {
         ? 'จุดนี้มีไฟ · ไขควงบอกได้แค่มีไฟหรือไม่มีไฟ ถ้าต้องการค่าแรงดันให้ใช้มัลติมิเตอร์ (V)'
         : (ui.powered ? 'ไม่พบไฟที่จุดนี้' : 'หยุดจ่ายไฟอยู่ จึงไม่พบไฟ') + ' · ก่อนจับสายจริงควรยืนยันด้วยมัลติมิเตอร์อีกครั้ง')
         + ` (ติดเมื่อแรงดันเทียบดินเกินราว ${TESTER_V} V เป็นค่าที่ตั้งเอง)`;
+      if (lv9) {
+        const c = store.comp(pr.a.c), kind = c && termWorld(c, pr.a.t)?.kind;
+        exp = explainTester({ powered: ui.powered, lit: pr.lit, kind });
+        tutTouch(c, pr.a.t, kind, pr.lit);
+      }
     }
+    if (lv9 && !pr.a) exp = 'เริ่มจากขั้ว L ของเครื่องที่เสียตามใบแจ้งซ่อม ถ้าไม่ติด ให้แตะจุดที่ใกล้ตู้ขึ้นไปทีละจุด';
   } else if (pr.kind === 'clamp') {
     const w = pr.wire && store.wire(pr.wire);
     if (!w) { sub = 'คลิกที่สายไฟเพื่อหนีบแคลมป์'; pr.text = ''; }
@@ -220,16 +230,18 @@ function updateProbe() {
     // มัลติมิเตอร์: V = แรงดัน (เหมือนโวลต์มิเตอร์เดิม) · R = ความต้านทาน · beep = เสียงต่อเนื่อง (สองแบบหลังวัดได้เฉพาะจุดที่ไม่มีไฟ)
     const mm = editor.mmMode || 'V';
     pr.beep = false;
-    if (!pr.a) sub = 'คลิกขั้วแรก (สายวัดสีแดง)';
+    if (!pr.a) { sub = 'คลิกขั้วแรก (สายวัดสีแดง)'; if (lv9) exp = mm === 'V' ? 'โหมด V: แตะสายวัดแดงที่ขั้ว L และสายวัดดำที่ขั้ว N ของเครื่องที่เสีย ถ้าได้ราว 220 V แปลว่าไฟมาถึงเครื่อง' : 'โหมดนี้วัดตอนไม่มีไฟ: กด "■ หยุดจ่ายไฟ" ก่อน แล้วแตะหัวและท้ายของสายเส้นที่สงสัย'; }
     else if (!pr.b) sub = `แดง: ${name(pr.a)} — คลิกขั้วที่สอง (สายวัดสีดำ)`;
     else if (mm === 'V') {
       if (!ui.powered) {
         big = '0.0 V';
         sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)} · หยุดจ่ายไฟอยู่ ไม่มีแรงดัน — กด "▶ จ่ายไฟ" เพื่อวัดค่าจริง`;
+        if (lv9) exp = explainVolt({ powered: false });
       } else {
         const v = probeVoltage(sim, ref(pr.a), ref(pr.b));
         big = v === null ? 'OL' : `${v.toFixed(1)} V`;
         sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${v === null ? ' · จุดลอย ไม่ได้ต่อกับวงจร' : ''}`;
+        if (lv9) exp = explainVolt({ powered: true, v, va: probeVoltage(sim, ref(pr.a), TRUE_EARTH), vb: probeVoltage(sim, ref(pr.b), TRUE_EARTH) });
       }
     } else {
       const ka = ref(pr.a), kb = ref(pr.b);
@@ -237,6 +249,7 @@ function updateProbe() {
       if (vs.some((v) => v !== null && v > 50)) {
         big = 'มีไฟ!';
         sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)} · ห้ามวัดโอห์มหรือเสียงต่อเนื่องตอนมีไฟ (มิเตอร์อาจเสียหาย) — สับเบรกเกอร์ลง หรือกด "■ หยุดจ่ายไฟ" ก่อน`;
+        if (lv9) exp = explainOhm({ live: true });
       } else {
         // คำนวณใหม่เฉพาะเมื่องานเปลี่ยน (sim ใหม่) หรือย้ายปลายวัด — กล่องผลวัดวาดใหม่ทุกครั้งที่ขยับเมาส์
         if (!(ohmCache && ohmCache.sim === sim && ohmCache.k === ka + '|' + kb)) ohmCache = { sim, k: ka + '|' + kb, ...ohmTest(store.doc, sim?.states || {}, ka, kb) };
@@ -249,6 +262,7 @@ function updateProbe() {
           if (pr.beep && pr.beepKey !== ka + '|' + kb) beepSound();
         } else sub = `แดง: ${name(pr.a)} · ดำ: ${name(pr.b)}${big === 'OL' ? ' · ไม่ต่อถึงกัน (เกินช่วงวัด)' : ''} · ค่าหลอดและเครื่องใช้คิดจากกำลังไฟตอนทำงาน${supNote}`;
         pr.beepKey = pr.beep ? ka + '|' + kb : null;
+        if (lv9) exp = explainOhm({ R, viaSupply, beepMode: mm === 'beep', beep: pr.beep });
       }
     }
     pr.text = pr.b ? big : '';
@@ -259,6 +273,7 @@ function updateProbe() {
   const modes = pr.kind === 'volt' ? `<div class="mm-modes">${MM.map(([k, l]) => `<button class="tb ${(editor.mmMode || 'V') === k ? 'active' : ''}" data-mm="${k}">${l}</button>`).join('')}</div>` : '';
   el.innerHTML = `<div class="probe-title">${TITLE[pr.kind]}</div>${modes}
     <div class="probe-big">${big}</div><div class="probe-sub">${safe}</div>
+    ${exp ? `<div class="probe-explain"><b>แปลผล:</b> ${exp.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div>` : ''}
     <button class="tb" id="probe-close">ปิด (Esc)</button>`;
   $('#probe-close').onclick = () => editor.cancel();
   el.querySelectorAll('[data-mm]').forEach((b) => b.addEventListener('click', (e) => {
@@ -272,6 +287,7 @@ function updateProbe() {
 function refresh(opts = {}) {
   if (opts.solve !== false) simulate();
   ui.hideFaults = store.doc.mode === 'lv9'; // ด่านหาจุดเสีย: ไม่วงขั้วที่หลวมในกล่องพักสาย
+  ui.hlSet = hlSetOf(ui.hl);
   applyView();
   updateProbe();
   renderBoard(layers, store, sim, ui);
@@ -279,6 +295,9 @@ function refresh(opts = {}) {
   renderTouchbar();
   renderProperties($('#props'), store, sim, actions);
   renderMission();
+  const mark0 = String(ui.tutMark || '');
+  renderTutorial();
+  if (String(ui.tutMark || '') !== mark0) renderBoard(layers, store, sim, ui); // วงกลมชี้ของโหมดสอนเปลี่ยนที่
   if (tab === 'ls') renderLoadSchedule($('#ls-view'), store, sim);
   $('#btn-clamp').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'clamp');
   $('#btn-volt').classList.toggle('active', editor.mode === 'probe' && editor.probe?.kind === 'volt');
@@ -554,10 +573,12 @@ modeSel.addEventListener('change', () => {
 function startMode(id, opts = {}) {
   setupMode(store, id, opts);
   modeSel.value = modeById(id).id;
-  editor.cancel(); ui.mission = null; ui.motion.clear(); setPower(false, { quiet: true });
+  editor.cancel(); ui.mission = null; ui.motion.clear(); ui.hl = null; ui.tut = {}; setPower(false, { quiet: true });
   fitView(); refresh();
   addLog(`เริ่ม ${modeById(id).name} (ยังไม่จ่ายไฟ)`);
-  status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)' : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
+  status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)'
+    : id === 'lv9' ? 'อ่านใบแจ้งซ่อมที่แผงด้านขวา แล้วใช้ไขควงหรือมัลติมิเตอร์หาจุดเสีย · ครั้งแรกลองกดปุ่ม "โหมดสอน"'
+      : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
 }
 
 // ---------- แผงโจทย์ (ด่าน 1–5) ----------
@@ -585,9 +606,16 @@ function renderMission() {
     addLog(`ตรวจคำตอบ ${mode.name}: ผ่าน ${ok}/${results.length} ข้อ`, ok === results.length ? '' : 'warn');
     renderMission();
   };
-  $('#btn-restart').onclick = () => { if (confirm('เริ่มด่านนี้ใหม่? งานที่ทำไว้จะหายไป')) startMode(mode.id, mode.id === 'lv9' ? { seed: store.doc.lv9?.seed } : {}); };
+  $('#btn-restart').onclick = () => { if (confirm('เริ่มด่านนี้ใหม่? งานที่ทำไว้จะหายไป')) startMode(mode.id, mode.id === 'lv9' ? lv9Opts() : {}); };
   if (mode.id === 'lv9') {
-    const go = (seed) => { if (confirm(`เริ่มโจทย์เลข ${seed}? งานในด่านนี้จะหายไป`)) startMode('lv9', { seed }); };
+    const lvSel = () => lv9Level($('#lv9-level')?.value) ?? 1;
+    const go = (seed) => { const lv = lvSel(); if (confirm(`เริ่มโจทย์เลข ${seed} ระดับ${LV9_LEVELS[lv]}? งานในด่านนี้จะหายไป`)) startMode('lv9', { seed, level: lv }); };
+    const lsel = $('#lv9-level');
+    if (lsel) lsel.onchange = (e) => { e.currentTarget.blur(); const L = store.doc.lv9; go(L && !L.tutorial ? L.seed : 1 + Math.floor(Math.random() * LV9_SEED_MAX)); if (store.doc.lv9 && lv9Level(lsel.value) !== (store.doc.lv9.level ?? null)) renderMission(); };
+    el.querySelectorAll('.lv9-ticket li[data-circ]').forEach((li) => li.addEventListener('click', () => { ui.hl = ui.hl === li.dataset.circ ? null : li.dataset.circ; refresh({ solve: false, save: false }); }));
+    const hlOff = $('#lv9-hloff'); if (hlOff) hlOff.onclick = () => { ui.hl = null; refresh({ solve: false, save: false }); };
+    el.querySelectorAll('.lv9-tutgo').forEach((b) => b.addEventListener('click', (e) => { e.currentTarget.blur(); if (confirm('เริ่มโหมดสอน? โปรแกรมจะพาหาจุดเสีย 1 จุดทีละขั้น (งานในด่านนี้จะถูกแทนที่)')) startMode('lv9', { tutorial: true }); }));
+    const later = $('#lv9-tutlater'); if (later) later.onclick = () => { tutSeen(true); renderMission(); };
     $('#lv9-go').onclick = () => { const s = lv9Seed($('#lv9-seed').value); if (!s) { status(`ใส่เลขโจทย์ 1–${LV9_SEED_MAX}`, 'warn'); return; } go(s); };
     $('#lv9-rand').onclick = () => go(1 + Math.floor(Math.random() * LV9_SEED_MAX));
     $('#lv9-hint').onclick = (e) => { e.currentTarget.blur(); askHint(); };
@@ -601,27 +629,131 @@ function lv9Box(esc) {
   if (!L) return '<div class="warn-box">ไม่พบข้อมูลโจทย์ — กด "สุ่มโจทย์ใหม่"</div><div class="btn-row"><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button><input id="lv9-seed" hidden><button id="lv9-go" hidden></button><button id="lv9-point" hidden></button><button id="lv9-hint" hidden></button></div>';
   const found = L.faults.filter((f) => L.found.includes(f.id));
   const pointing = editor.mode === 'probe' && editor.probe?.kind === 'point';
-  const syms = [...new Set(L.faults.map((f) => f.symptom).filter(Boolean))];
+  // ข้อในใบแจ้งซ่อม: อาการ 1 ข้อต่อ 1 วงจร (แตะแล้วเน้นวงจรนั้นบนกระดาน)
+  const items = []; for (const f of L.faults) if (f.symptom && !items.some((x) => x.t === f.symptom)) items.push({ t: f.symptom, c: f.circuit });
   const hasTicket = L.faults.some((f) => 'symptom' in f || f.circuit);
   const hints = (L.hinted || []).map((id) => L.faults.find((f) => f.id === id)).filter(Boolean);
   const done = found.length === L.faults.length;
+  const lvTxt = L.tutorial ? 'โหมดสอน' : `โจทย์เลข ${esc(L.seed)}${L.level ? ` · ระดับ${esc(LV9_LEVELS[L.level].split(' ')[0])}` : ''}`;
+  const tutBtn = '<button class="btn lv9-tutgo">โหมดสอน</button>';
+  const first = !L.tutorial && !tutSeen() ? `<div class="lv9-first"><b>เปิดด่านนี้ครั้งแรก?</b> ลองโหมดสอนก่อน โปรแกรมจะพาหาจุดเสีย 1 จุดทีละขั้น มีลูกศรชี้ว่าต้องกดอะไร
+      <div class="btn-row"><button class="btn primary lv9-tutgo">เริ่มโหมดสอน</button><button class="btn" id="lv9-tutlater">ไม่ต้อง ทำเองได้</button></div></div>` : '';
+  const lvOpts = (L.level ? '' : '<option value="" selected>แบบเดิม (2–3 จุด)</option>') + [1, 2, 3].map((n) => `<option value="${n}" ${L.level === n && !L.tutorial ? 'selected' : ''}>${LV9_LEVELS[n]}</option>`).join('');
   return `<div class="lv9-box">
-    <div class="lv9-ticket"><div class="lv9-h">ใบแจ้งซ่อม · โจทย์เลข ${esc(L.seed)}</div>
-      ${hasTicket ? `<ol>${syms.map((t) => `<li>${esc(t)}</li>`).join('')}<li>${esc(LV9_HANDOVER)}</li></ol>`
+    ${first}
+    <div class="lv9-ticket"><div class="lv9-h">ใบแจ้งซ่อม · ${lvTxt}${ui.hl ? '<button class="lv9-hloff" id="lv9-hloff" title="เลิกเน้นวงจร">เลิกเน้น ✕</button>' : ''}</div>
+      ${hasTicket ? `<ol>${items.map((x) => `<li data-circ="${esc(x.c)}" class="${ui.hl === x.c ? 'on' : ''}" title="แตะเพื่อเน้นวงจรนี้บนกระดาน">${esc(x.t)}</li>`).join('')}<li class="handover">${esc(LV9_HANDOVER)}</li></ol>
+        ${items.length ? '<div class="lv9-tip">แตะข้อที่ขีดเส้นใต้ กระดานจะเน้นวงจรนั้นให้</div>' : ''}`
         : '<div class="note">โจทย์นี้สร้างก่อนมีใบแจ้งซ่อม — กด "เริ่มด่านนี้ใหม่" เพื่อดูใบแจ้งซ่อม</div>'}</div>
     <div class="lv9-count ${done ? 'done' : ''}"><b>เจอแล้ว ${found.length} จาก ${L.faults.length} จุด</b><span>ชี้ผิด ${Number(L.wrong) || 0} ครั้ง · ขอคำใบ้ ${Number(L.hints) || 0} ครั้ง</span></div>
     <div class="btn-row lv9-acts"><button class="btn ${pointing ? 'primary' : ''} lv9-point" id="lv9-point">${pointing ? 'เลิกชี้จุดเสีย (Esc)' : 'ชี้จุดเสีย'}</button><button class="btn" id="lv9-hint" ${done ? 'disabled' : ''}>ขอคำใบ้</button></div>
     ${hints.length ? `<ul class="lv9-hints">${hints.map((f) => `<li>คำใบ้: จุดเสียจุดหนึ่งอยู่ใน${esc(LV9_CIRCUITS[f.circuit] || 'วงจรหนึ่ง')}${L.found.includes(f.id) ? ' (เจอแล้ว)' : ''}</li>`).join('')}</ul>` : ''}
     ${found.length ? `<ul class="results">${found.map((f) => `<li class="ok"><span>✓</span><div>${esc(f.text)}</div></li>`).join('')}</ul>` : ''}
-    <details class="lv9-steps" ${found.length ? '' : 'open'}><summary>ขั้นตอนแนะนำ</summary><ol>
+    <details class="lv9-steps" ${found.length || L.tutorial ? '' : 'open'}><summary>ขั้นตอนแนะนำ</summary><ol>
       <li>กด "▶ จ่ายไฟ" แล้วลองใช้ทุกอย่างตามใบแจ้งซ่อม: เปิด-ปิดสวิตช์ ดูหลอด เต้ารับ เครื่องใช้ และคำเตือนในแผงด้านขวา</li>
       <li>ใช้ไขควงเช็คไฟ (T) หรือมัลติมิเตอร์โหมด V แตะไล่จากเบรกเกอร์ไปหาเครื่อง ดูว่าไฟไปถึงจุดไหนแล้วหายไป</li>
       <li>กด "■ หยุดจ่ายไฟ" (หรือสับเบรกเกอร์ของวงจรลง) แล้วใช้มัลติมิเตอร์โหมด Ω หรือเสียงต่อเนื่องวัดทีละเส้นหาสายขาด และใช้เครื่องวัดฉนวน (I) วัดจากขั้ว L ออกของเบรกเกอร์ไปบาร์ G</li>
       <li>เจอแล้วกด "ชี้จุดเสีย" แล้วคลิกสายหรืออุปกรณ์ที่เสีย ถ้าติดอยู่ กด "ขอคำใบ้" ดูว่าจุดเสียอยู่วงจรไหน</li>
     </ol></details>
-    <div class="lv9-seedrow"><span>เปลี่ยนโจทย์</span><div class="btn-row lv9-seed"><input id="lv9-seed" type="number" min="1" max="${LV9_SEED_MAX}" value="${esc(L.seed)}" title="ครูใส่เลขเดียวกันให้ทั้งห้อง จะได้โจทย์เดียวกัน"><button class="btn" id="lv9-go">ใช้เลขนี้</button><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button></div></div>
+    <div class="lv9-seedrow"><span>เปลี่ยนโจทย์</span>
+      <label class="lv9-lv">ระดับ <select id="lv9-level" title="ง่าย = 1 จุดเสีย มีอาการให้เห็นชัด · ปานกลาง = 2 จุด · ยาก = 3 จุด">${lvOpts}</select></label>
+      <div class="btn-row lv9-seed"><input id="lv9-seed" type="number" min="1" max="${LV9_SEED_MAX}" value="${L.tutorial ? '' : esc(L.seed)}" placeholder="เลขโจทย์" title="ครูใส่เลขและระดับเดียวกันให้ทั้งห้อง จะได้โจทย์เดียวกัน"><button class="btn" id="lv9-go">ใช้เลขนี้</button><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button>${tutBtn}</div></div>
   </div>`;
 }
+// ตัวเลือกตอนกด "เริ่มด่านนี้ใหม่" ในด่าน 9: เลขโจทย์ ระดับ และโหมดสอนเดิม
+function lv9Opts() {
+  const L = store.doc.lv9;
+  if (!L) return {};
+  if (L.tutorial) return { tutorial: true };
+  return { seed: L.seed, level: L.level ?? null };
+}
+// เคยเห็นโหมดสอนแล้วหรือยัง (เก็บในเบราว์เซอร์ ไม่อยู่ในไฟล์งาน)
+const TUT_KEY = 'thaihome-electrisim.lv9tut.v1';
+function tutSeen(set) {
+  try { if (set) localStorage.setItem(TUT_KEY, '1'); return localStorage.getItem(TUT_KEY) === '1'; } catch { return !!set; }
+}
+// วงจรที่เน้น: อุปกรณ์ของวงจรนั้น และสายที่มีปลายอยู่ที่อุปกรณ์เหล่านั้น
+function hlSetOf(tag) {
+  if (!tag || store.doc.mode !== 'lv9' || !LV9_PARTS[tag]) return null;
+  const comps = new Set(store.doc.comps.filter((c) => LV9_PARTS[tag].includes(c.label)).map((c) => c.id));
+  const wires = new Set(store.doc.wires.filter((w) => comps.has(w.from.c) || comps.has(w.to.c)).map((w) => w.id));
+  return { comps, wires };
+}
+
+// ---------- ด่าน 9 โหมดสอน: กล่องข้อความบนกระดาน + ลูกศรชี้สิ่งที่ต้องกด ----------
+const tutTarget = { el: null, world: null };
+function tutCtx() {
+  const L = store.doc.lv9;
+  const tool = editor.mode === 'probe' ? editor.probe?.kind : null;
+  return { started: (L.tutStep | 0) >= 1, hl: ui.hl, powered: ui.powered, tool, pointing: tool === 'point', p1: !!ui.tut.p1, jb: !!ui.tut.jb, found: L.found.length > 0 };
+}
+// ไขควงแตะขั้วในโหมดสอน: นับเฉพาะขั้นที่กำลังทำ
+function tutTouch(c, t, kind, lit) {
+  const L = store.doc.lv9;
+  if (!L?.tutorial || !c || !ui.powered) return;
+  const st = L.tutStep | 0;
+  if (st === 4 && c.label === 'P1' && t === 'L') ui.tut.p1 = true;
+  if (st === 5 && c.label === 'JB1' && kind === 'L' && lit) ui.tut.jb = true;
+}
+function renderTutorial() {
+  const box = $('#tut');
+  const L = store.doc.mode === 'lv9' ? store.doc.lv9 : null;
+  if (!L?.tutorial || L.tutOff || tab !== 'board') { box.hidden = true; tutTarget.el = tutTarget.world = null; placeArrow(); return; }
+  const c = tutCtx();
+  const i = tutAdvance(L.tutStep | 0, c);
+  if (i !== (L.tutStep | 0)) { L.tutStep = i; autosave(store); }
+  const st = TUT_STEPS[i], need = tutNeed(i, c);
+  const text = need ? need.text : st.text, target = need ? need.target : st.target;
+  if (st.final) tutSeen(true);
+  box.hidden = false;
+  box.innerHTML = `<div class="tut-h"><b>โหมดสอน</b><span>${i === 0 ? 'เริ่มต้น' : st.final ? 'เสร็จแล้ว' : `ขั้นที่ ${i} จาก ${TUT_STEPS.length - 2}`}</span><button class="tut-x" id="tut-close" title="ปิดโหมดสอน">✕</button></div>
+    <div class="tut-t ${need ? 'need' : ''}">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div>
+    ${st.btn && !need ? `<div class="btn-row"><button class="btn primary" id="tut-next">${st.btn}</button></div>` : ''}
+    ${st.final ? '<div class="btn-row"><button class="btn primary" id="tut-real">เริ่มโจทย์จริง ระดับง่าย</button><button class="btn" id="tut-stay">ปิดกล่องนี้</button></div>' : ''}`;
+  $('#tut-close').onclick = () => { if (st.final || confirm('ปิดโหมดสอน? (กดปุ่ม "โหมดสอน" ในแผงโจทย์เพื่อเริ่มใหม่ได้)')) { L.tutOff = true; tutSeen(true); refresh({ solve: false }); } };
+  const nx = $('#tut-next'); if (nx) nx.onclick = (e) => { e.currentTarget.blur(); L.tutStep = 1; refresh({ solve: false }); };
+  const real = $('#tut-real'); if (real) real.onclick = () => startMode('lv9', { level: 1 });
+  const stay = $('#tut-stay'); if (stay) stay.onclick = () => { L.tutOff = true; refresh({ solve: false }); };
+  // เป้าหมายของลูกศร: ปุ่ม/ข้อในแผง หรือจุดบนกระดาน (ขั้ว หรือกึ่งกลางสายที่เสีย)
+  tutTarget.el = tutTarget.world = null;
+  if (target?.el) tutTarget.el = target.el;
+  else if (target?.term) {
+    const comp = store.doc.comps.find((k) => k.label === target.term[0]);
+    const p = comp && termWorld(comp, target.term[1]);
+    if (p) tutTarget.world = [p.x, p.y];
+  } else if (target?.wire) {
+    const w = store.doc.wires.find((x) => x.id === L.faults[0]?.accept.wires[0]);
+    const pts = w && wirePoints(store, w);
+    if (pts && pts.length > 1) { const k = Math.floor((pts.length - 1) / 2); tutTarget.world = [(pts[k][0] + pts[k + 1][0]) / 2, (pts[k][1] + pts[k + 1][1]) / 2]; }
+  }
+  ui.tutMark = tutTarget.world;
+  document.querySelectorAll('.tut-target').forEach((x) => x.classList.remove('tut-target'));
+  if (tutTarget.el) { const e = document.querySelector(tutTarget.el); if (e) { e.classList.add('tut-target'); if (tutTarget.scrolled !== tutTarget.el) { tutTarget.scrolled = tutTarget.el; e.scrollIntoView?.({ block: 'nearest' }); } } }
+  placeArrow();
+}
+// ลูกศรลอย (position: fixed) วางชี้เป้าหมาย · เรียกซ้ำทุกเฟรมขณะเปิดโหมดสอน (ตามการเลื่อน/ซูมกระดานและการเลื่อนแผง)
+function placeArrow() {
+  const a = $('#tut-arrow');
+  let x = null, y = null, r = null;
+  if (tutTarget.el) {
+    const seen = (b) => b && b.width && b.height && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight;
+    const b = document.querySelector(tutTarget.el)?.getBoundingClientRect();
+    // จอแคบที่พับแผงไว้: เป้าอยู่ในแผงที่ปิด → ชี้ปุ่มเปิดแผงแทน
+    const tog = (tutTarget.el.startsWith('.lv9') || tutTarget.el.startsWith('#lv9')) ? $('#tog-right')?.getBoundingClientRect() : null;
+    if (seen(b)) r = b; else if (seen(tog)) r = tog;
+  } else if (tutTarget.world) {
+    const v = store.view, b = svg.getBoundingClientRect();
+    const sx = b.left + v.x + tutTarget.world[0] * v.zoom, sy = b.top + v.y + tutTarget.world[1] * v.zoom;
+    if (sx >= b.left && sx <= b.right && sy >= b.top && sy <= b.bottom) r = { left: sx - 8, right: sx + 8, top: sy - 8, bottom: sy + 8, width: 16, height: 16 };
+  }
+  if (!r) { a.hidden = true; return; }
+  const up = r.top < 140; // เป้าอยู่ใกล้ขอบบน (แถบปุ่มบน) → ลูกศรอยู่ใต้เป้า ชี้ขึ้น
+  x = (r.left + r.right) / 2; y = up ? r.bottom + 4 : r.top - 4;
+  a.hidden = false;
+  a.className = 'tut-arrow ' + (up ? 'up' : 'down');
+  a.style.left = `${Math.round(x)}px`; a.style.top = `${Math.round(y)}px`;
+}
+if (typeof requestAnimationFrame === 'function') (function tutLoop() { if (!$('#tut').hidden) placeArrow(); requestAnimationFrame(tutLoop); })();
 function askHint() {
   const L = store.doc.lv9; if (!L) return;
   const f = lv9NextHint(store.doc);

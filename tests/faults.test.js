@@ -68,15 +68,21 @@ test('เซนเซอร์จับความเคลื่อนไห�
   assert.ok(r.warnings.some((w) => w.startsWith(ms.label + ':')));
 });
 
-test('ด่าน 9: เลขโจทย์เดียวกันได้โจทย์เดียวกัน · 2–3 จุดเสียไม่ซ้ำวงจร · ชี้ถูกครบแล้วผ่านทุกข้อ (200 เลข)', () => {
+// ระดับ: null = แบบเดิมสุ่ม 2–3 จุด (โจทย์ที่บันทึกไว้ก่อนมีระดับ) · 1 ง่าย · 2 ปานกลาง · 3 ยาก
+const LEVELS = [null, 1, 2, 3];
+const SEEN = ['loose', 'cut', 'swapLN', 'swOnN'];
+test('ด่าน 9: เลขโจทย์เดียวกันได้โจทย์เดียวกัน · จำนวนจุดเสียตามระดับ ไม่ซ้ำวงจร · ชี้ถูกครบแล้วผ่านทุกข้อ (200 เลข × 4 แบบ)', () => {
   const a = rng32(5), b = rng32(5);
   assert.equal(a(), b());
   assert.equal(JSON.stringify(level('lv9', { seed: 123 }).doc), JSON.stringify(level('lv9', { seed: 123 }).doc));
   const types = new Set();
-  for (let seed = 1; seed <= 200; seed++) {
-    const s = level('lv9', { seed }), L = s.doc.lv9;
+  for (const lv of LEVELS) for (let seed = 1; seed <= 200; seed++) {
+    const s = level('lv9', { seed, level: lv }), L = s.doc.lv9;
     assert.equal(L.seed, seed);
-    assert.ok(L.faults.length >= 2 && L.faults.length <= 3, 'จำนวนจุดเสีย ' + seed);
+    if (lv === null) { assert.ok(L.faults.length >= 2 && L.faults.length <= 3, 'จำนวนจุดเสีย ' + seed); assert.equal('level' in L, false); }
+    else { assert.equal(L.faults.length, lv, `ระดับ ${lv} เลข ${seed}`); assert.equal(L.level, lv); assert.ok(L.faults.some((f) => SEEN.includes(f.type)), 'มีอาการให้เห็นอย่างน้อย 1 จุด'); }
+    if (lv === 1) assert.ok(L.faults.every((f) => f.symptom && ['loose', 'cut', 'swOnN'].includes(f.type)), 'ระดับง่ายมีอาการชัด ' + seed);
+    assert.equal(new Set(L.faults.map((f) => f.circuit)).size, L.faults.length, 'ไม่ซ้ำวงจร');
     L.faults.forEach((f) => types.add(f.type));
     assert.equal(allOK(checkMode(s.doc, 'lv9')), false, 'เริ่มต้นยังไม่ผ่าน ' + seed);
     // ชี้ผิด: สาย L ของเครื่องที่ไม่เกี่ยว
@@ -94,7 +100,7 @@ test('ด่าน 9: เลขโจทย์เดียวกันได้�
 });
 
 test('ด่าน 9: จุดเสียแต่ละชนิดหาได้ด้วยเครื่องมือวัด', () => {
-  const find = (type) => { for (let seed = 1; seed < 400; seed++) { const s = level('lv9', { seed }); const f = s.doc.lv9.faults.find((x) => x.type === type); if (f) return { s, f }; } };
+  const find = (type) => { for (let seed = 1; seed < 400; seed++) { const s = level('lv9', { seed, level: 3 }); const f = s.doc.lv9.faults.find((x) => x.type === type); if (f) return { s, f }; } };
   const on = (d) => { for (const c of d.comps) if (c.type === 'mcb') c.state.on = true; return solve(d); };
   { // สวิตช์ตัดสาย N: ปิด S1 แล้วขั้ว L ของหลอดยังมีไฟ (ไขควงติด)
     const { s } = find('swOnN'); const d = s.doc; by(d, 'S1').state.on = false;
@@ -115,10 +121,10 @@ test('ด่าน 9: จุดเสียแต่ละชนิดหาไ�
   }
 });
 
-test('ด่าน 9 ใบแจ้งซ่อม: อาการตรงกับที่โปรแกรมแสดงจริง และคำใบ้บอกวงจร (200 เลข)', async () => {
+test('ด่าน 9 ใบแจ้งซ่อม: อาการตรงกับที่โปรแกรมแสดงจริง และคำใบ้บอกวงจร (200 เลข × 4 แบบ)', async () => {
   const { lv9NextHint, LV9_CIRCUITS } = await import('../js/levels.js');
-  for (let seed = 1; seed <= 200; seed++) {
-    const d = level('lv9', { seed }).doc;
+  for (const lv of LEVELS) for (let seed = 1; seed <= 200; seed++) {
+    const d = level('lv9', { seed, level: lv }).doc;
     const by2 = (l) => by(d, l);
     const r = solve(d);
     const syms = d.lv9.faults.map((f) => f.symptom).filter(Boolean);
@@ -136,14 +142,37 @@ test('ด่าน 9 ใบแจ้งซ่อม: อาการตรงก
 
 test('ด่าน 9 ที่ทำค้างไว้ก่อนมีใบแจ้งซ่อม: เติมอาการและวงจรจากเลขโจทย์เดิม', async () => {
   const { lv9Upgrade } = await import('../js/levels.js');
-  for (const seed of [8363, 42, 7]) {
-    const d = level('lv9', { seed }).doc, want = JSON.parse(JSON.stringify(d.lv9));
+  for (const [seed, lv] of [[8363, null], [42, null], [7, null], [42, 2], [9, 3]]) {
+    const d = level('lv9', { seed, level: lv }).doc, want = JSON.parse(JSON.stringify(d.lv9));
     for (const f of d.lv9.faults) { delete f.symptom; delete f.circuit; }
     delete d.lv9.hints; delete d.lv9.hinted;
     assert.equal(lv9Upgrade(d, Store), true);
     assert.deepEqual(d.lv9, want, 'ได้ข้อมูลเหมือนโจทย์ใหม่ ' + seed);
     assert.equal(lv9Upgrade(d, Store), false, 'เติมแล้วไม่ทำซ้ำ');
   }
-  const d = level('lv9', { seed: 5 }).doc; d.lv9.faults[0].text = 'อื่น'; delete d.lv9.faults[0].circuit;
+  const d = level('lv9', { seed: 5, level: null }).doc; d.lv9.faults[0].text = 'อื่น'; delete d.lv9.faults[0].circuit;
   assert.equal(lv9Upgrade(d, Store), false, 'ข้อมูลไม่ตรงโจทย์เดิม: ไม่เติม');
+});
+
+test('ด่าน 9 โหมดสอน: สาย L จาก JB1 ไป P1 ขาด 1 จุด · ไขควงที่ P1 ไม่ติด ที่ JB1 ติด · ชี้สายแล้วผ่าน', async () => {
+  const { LV9_PARTS } = await import('../js/levels.js');
+  const s = level('lv9', { tutorial: true }), d = s.doc, L = d.lv9;
+  assert.equal(L.tutorial, true); assert.equal(L.tutStep, 0); assert.equal(L.level, 1);
+  assert.equal(L.faults.length, 1);
+  const f = L.faults[0], w = d.wires.find((x) => x.id === f.accept.wires[0]);
+  const p1 = by(d, 'P1'), jb = by(d, 'JB1');
+  assert.equal(f.type, 'cut'); assert.equal(f.circuit, 'sock'); assert.ok(f.symptom.startsWith('เต้ารับ P1 ใช้ไม่ได้'));
+  assert.ok((w.from.c === jb.id && w.from.t === 'L2' && w.to.c === p1.id && w.to.t === 'L'));
+  const r = solve(d);
+  assert.ok(probeVoltage(r, key(p1.id, 'L'), TRUE_EARTH) < 70, 'ไขควงที่ P1 ไม่ติด');
+  assert.ok(probeVoltage(r, key(jb.id, 'L2'), TRUE_EARTH) > 200, 'ไขควงที่ JB1 L2 ติด');
+  assert.equal(JSON.stringify(level('lv9', { tutorial: true, seed: 77 }).doc), JSON.stringify(level('lv9', { tutorial: true }).doc), 'โหมดสอนได้โจทย์เดิมเสมอ');
+  s.record(); lv9Fix(s, lv9Point(d, { wire: w.id }));
+  assert.ok(allOK(checkMode(d, 'lv9')));
+  for (const ls of Object.values(LV9_PARTS)) for (const l of ls) assert.ok(by(d, l), l);
+});
+
+test('ด่าน 9: ไม่ใส่ระดับ = ระดับง่าย', () => {
+  const L = level('lv9', { seed: 31 }).doc.lv9;
+  assert.equal(L.level, 1); assert.equal(L.faults.length, 1);
 });

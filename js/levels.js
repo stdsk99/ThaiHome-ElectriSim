@@ -217,7 +217,8 @@ const SETUPS = {
       laneWire(b, jb, 'G' + i, p, 'G', ly + 40, { type: 'G', ...br });
     }
   },
-  lv9(store, opts) { buildFaultHouse(store, opts.seed); },
+  // level: 1 ง่าย / 2 ปานกลาง / 3 ยาก (ไม่ใส่ = 1) · level: null = แบบเดิมสุ่ม 2–3 จุด (โจทย์ที่บันทึกก่อนมีระดับ) · tutorial = โหมดสอน
+  lv9(store, opts) { buildFaultHouse(store, opts.seed, { level: 'level' in opts ? opts.level : 1, tutorial: !!opts.tutorial }); },
   lv8(store) {
     const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
     const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'พัดลมเพดาน' }); b.seat(c1, cu, 2);
@@ -308,29 +309,44 @@ export function rng32(seed) { // mulberry32: ได้ลำดับสุ่�
   let a = (Number(seed) >>> 0) || 1;
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+// ระดับความยาก (จำนวนจุดเสีย) · ระดับง่ายใช้เฉพาะจุดเสียที่มีอาการให้เห็นชัด
+export const LV9_LEVELS = { 1: 'ง่าย (1 จุด)', 2: 'ปานกลาง (2 จุด)', 3: 'ยาก (3 จุด)' };
+export const lv9Level = (v) => { const n = Number(v); return v !== null && v !== '' && [1, 2, 3].includes(n) ? n : null; };
+// อุปกรณ์ของแต่ละวงจร (ใช้เน้นวงจรบนกระดานเมื่อแตะข้อในใบแจ้งซ่อม)
+export const LV9_PARTS = { light: ['C1', 'S1', 'H1'], sock: ['C2', 'JB1', 'P1', 'P2'], heat: ['C3', 'WH1'], air: ['C4', 'AC1'] };
 // ชื่อวงจรสำหรับคำใบ้ (บอกวงจร ไม่บอกสาย)
 export const LV9_CIRCUITS = { light: 'วงจรแสงสว่าง (C1 → S1 → H1)', sock: 'วงจรเต้ารับ (C2 → JB1 → P1, P2)', heat: 'วงจรน้ำอุ่น (C3 → WH1)', air: 'วงจรแอร์ (C4 → AC1)' };
 // งานตรวจก่อนส่งมอบที่อยู่ในใบแจ้งซ่อมทุกโจทย์ (สายดินขาด/ฉนวนเสื่อมไม่มีอาการให้เห็น จึงอยู่ในข้อนี้)
 export const LV9_HANDOVER = 'ก่อนส่งมอบบ้าน: ตรวจว่าเต้ารับและเครื่องใช้ที่มีขา G ต่อสายดินถึงตู้ครบ และวัดฉนวนทุกวงจรได้ไม่น้อยกว่า 1 MΩ';
 export function lv9Seed(v) { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 && n <= LV9_SEED_MAX ? n : null; }
 
-function buildFaultHouse(store, seedIn) {
-  const seed = lv9Seed(seedIn) || 1 + Math.floor(Math.random() * LV9_SEED_MAX);
+function buildFaultHouse(store, seedIn, o = {}) {
+  const level = o.tutorial ? 1 : lv9Level(o.level);
+  const seed = o.tutorial ? 1 : lv9Seed(seedIn) || 1 + Math.floor(Math.random() * LV9_SEED_MAX);
   const rnd = rng32(seed), pick = (arr) => arr[Math.floor(rnd() * arr.length)];
   const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   // เลือกชนิดจุดเสีย (ไม่ซ้ำวงจร) ก่อนสร้าง เพราะ "สวิตช์ตัดสาย N" ต้องเดินสายต่างจากแบบปกติ
-  const want = rnd() < 0.5 ? 2 : 3;
+  // แบบเดิม (level = null): สุ่ม 2–3 จุด ลำดับการสุ่มต้องเหมือนเดิมทุกตัว เพื่อให้เลขโจทย์เก่าได้จุดเสียเดิม
+  const want = level === null ? (rnd() < 0.5 ? 2 : 3) : level;
   const OPTS = {
     loose: ['sock'], cut: ['light', 'sock', 'heat', 'air'], swapLN: ['sock'], swOnN: ['light'],
     earthOff: ['sock', 'heat', 'air'], insul: ['light', 'sock', 'heat', 'air'],
   };
-  const plan = [], used = new Set();
-  for (const t of shuffle(LV9_TYPES)) {
-    if (plan.length >= want) break;
-    const free = OPTS[t].filter((g) => !used.has(g));
-    if (!free.length) continue;
-    const g = pick(free); used.add(g); plan.push({ type: t, tag: g });
+  const SEEN = ['loose', 'cut', 'swapLN', 'swOnN']; // มีอาการให้เห็นตอนใช้งาน
+  const types = level === 1 ? ['loose', 'cut', 'swOnN'] : LV9_TYPES;
+  let plan = [];
+  for (let tries = 0; tries < 30; tries++) {
+    plan = []; const used = new Set();
+    for (const t of shuffle(types)) {
+      if (plan.length >= want) break;
+      const free = OPTS[t].filter((g) => !used.has(g));
+      if (!free.length) continue;
+      const g = pick(free); used.add(g); plan.push({ type: t, tag: g });
+    }
+    // ระดับใหม่: ต้องมีอย่างน้อย 1 จุดที่มีอาการในใบแจ้งซ่อม (แบบเดิมไม่บังคับ)
+    if (level === null || plan.some((f) => SEEN.includes(f.type))) break;
   }
+  if (o.tutorial) plan = [{ type: 'cut', tag: 'sock' }]; // โหมดสอน: สาย L จาก JB1 ไป P1 ขาด
   const swOnN = plan.some((f) => f.type === 'swOnN');
 
   const slots = 6;
@@ -397,11 +413,12 @@ function buildFaultHouse(store, seedIn) {
   const add = (f) => faults.push({ id: 'F' + (faults.length + 1), ...f });
   for (const { type, tag } of plan) {
     if (type === 'loose') {
-      const term = pick(['L2', 'L3', 'N2', 'N3']), level = pick(['heavy', 'open']);
-      jb.props.loose = term; jb.props.looseLevel = level;
+      const term = pick(['L2', 'L3', 'N2', 'N3']), lvl0 = pick(['heavy', 'open']);
+      const lvl = level === 1 ? 'open' : lvl0; // ระดับง่าย: ขั้วหลุด (เห็นอาการทันที) · แบบอื่นเหมือนเดิม
+      jb.props.loose = term; jb.props.looseLevel = lvl;
       const sp = term.endsWith('2') ? 'P1' : 'P2';
-      add({ type, text: `จุดต่อขั้ว ${term} ในกล่องพักสาย JB1 ${level === 'open' ? 'หลุด' : 'หลวมมาก'}`,
-        symptom: level === 'open' ? `เต้ารับ ${sp} ใช้ไม่ได้ เสียบเครื่องแล้วไม่ทำงาน` : `ใช้เครื่องที่เสียบเต้ารับ ${sp} ไปสักพัก แล้วกล่องพักสายร้อนและมีกลิ่นไหม้`, accept: { comps: [jb.id], wires: [] }, fix: { props: [{ c: jb.id, k: 'loose', v: 'none' }] } });
+      add({ type, text: `จุดต่อขั้ว ${term} ในกล่องพักสาย JB1 ${lvl === 'open' ? 'หลุด' : 'หลวมมาก'}`,
+        symptom: lvl === 'open' ? `เต้ารับ ${sp} ใช้ไม่ได้ เสียบเครื่องแล้วไม่ทำงาน` : `ใช้เครื่องที่เสียบเต้ารับ ${sp} ไปสักพัก แล้วกล่องพักสายร้อนและมีกลิ่นไหม้`, accept: { comps: [jb.id], wires: [] }, fix: { props: [{ c: jb.id, k: 'loose', v: 'none' }] } });
     } else if (type === 'cut') {
       const opt = {
         light: [[wS1H1, `สายจาก ${swOnN ? 'H1 ไป S1' : 'S1 ไป H1'}`, 'ไฟ H1 ไม่ติด (เปิดสวิตช์ S1 แล้ว และเปลี่ยนหลอดใหม่แล้วก็ยังไม่ติด)'], [wNH1, 'สาย N ของวงจรแสงสว่าง', 'ไฟ H1 ไม่ติด (เปิดสวิตช์ S1 แล้ว และเปลี่ยนหลอดใหม่แล้วก็ยังไม่ติด)']],
@@ -409,7 +426,7 @@ function buildFaultHouse(store, seedIn) {
         heat: [[wWhL, 'สาย L จาก C3 ไป WH1', 'เครื่องทำน้ำอุ่น WH1 ไม่ทำงาน'], [wWhN, 'สาย N ของ WH1', 'เครื่องทำน้ำอุ่น WH1 ไม่ทำงาน']],
         air: [[wAcL, 'สาย L จาก C4 ไป AC1', 'แอร์ AC1 ไม่ทำงาน'], [wAcN, 'สาย N ของ AC1', 'แอร์ AC1 ไม่ทำงาน']],
       }[tag];
-      const [w, nm, sym] = pick(opt);
+      const [w, nm, sym] = o.tutorial ? opt[0] : pick(opt);
       w.props.cut = true;
       add({ type, text: `${nm} ขาดข้างใน`, symptom: sym, accept: { comps: [], wires: [w.id] }, fix: { props: [{ w: w.id, k: 'cut', v: null }] } });
     } else if (type === 'swapLN') {
@@ -436,13 +453,15 @@ function buildFaultHouse(store, seedIn) {
     if (last && !last.circuit) last.circuit = tag; // วงจรที่จุดเสียอยู่ (ใช้ทำคำใบ้)
   }
   store.doc.lv9 = { seed, faults, found: [], wrong: 0, hints: 0, hinted: [] };
+  if (level !== null) store.doc.lv9.level = level;
+  if (o.tutorial) { store.doc.lv9.tutorial = true; store.doc.lv9.tutStep = 0; }
 }
 
 // โจทย์ด่าน 9 ที่สร้างก่อนมีใบแจ้งซ่อม: สร้างโจทย์เลขเดิมใหม่ แล้วคัดอาการและวงจรมาใส่ (เลขเดิม = จุดเสียเดิม) · คืน true ถ้าเติมได้
 export function lv9Upgrade(doc, StoreCls) {
   const L = doc?.lv9;
   if (!L || !Array.isArray(L.faults) || L.faults.every((f) => f.circuit)) return false;
-  const s = new StoreCls(emptyDoc()); buildFaultHouse(s, L.seed);
+  const s = new StoreCls(emptyDoc()); buildFaultHouse(s, L.seed, { level: L.level ?? null, tutorial: !!L.tutorial });
   const fresh = s.doc.lv9.faults;
   if (fresh.length !== L.faults.length || fresh.some((f, i) => f.type !== L.faults[i].type || f.text !== L.faults[i].text)) return false;
   L.faults.forEach((f, i) => { f.circuit = fresh[i].circuit; if (fresh[i].symptom) f.symptom = fresh[i].symptom; });
