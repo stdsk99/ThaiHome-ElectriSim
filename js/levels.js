@@ -438,6 +438,18 @@ function buildFaultHouse(store, seedIn) {
   store.doc.lv9 = { seed, faults, found: [], wrong: 0, hints: 0, hinted: [] };
 }
 
+// โจทย์ด่าน 9 ที่สร้างก่อนมีใบแจ้งซ่อม: สร้างโจทย์เลขเดิมใหม่ แล้วคัดอาการและวงจรมาใส่ (เลขเดิม = จุดเสียเดิม) · คืน true ถ้าเติมได้
+export function lv9Upgrade(doc, StoreCls) {
+  const L = doc?.lv9;
+  if (!L || !Array.isArray(L.faults) || L.faults.every((f) => f.circuit)) return false;
+  const s = new StoreCls(emptyDoc()); buildFaultHouse(s, L.seed);
+  const fresh = s.doc.lv9.faults;
+  if (fresh.length !== L.faults.length || fresh.some((f, i) => f.type !== L.faults[i].type || f.text !== L.faults[i].text)) return false;
+  L.faults.forEach((f, i) => { f.circuit = fresh[i].circuit; if (fresh[i].symptom) f.symptom = fresh[i].symptom; });
+  L.hints ??= 0; L.hinted ??= [];
+  return true;
+}
+
 // ขอคำใบ้: จุดเสียที่ยังไม่เจอและยังไม่เคยใบ้ (ผู้เรียก นับ hints และเก็บ hinted เอง) · null = ไม่มีคำใบ้ใหม่
 export function lv9NextHint(doc) {
   const L = doc.lv9; if (!L) return null;

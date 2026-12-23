@@ -7,7 +7,7 @@ import { Editor } from './editor.js';
 import { gridSet, loadGrid, saveGrid, GRID_SIZES } from './gridset.js';
 import { buildPalette, renderProperties } from './panels.js';
 import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
-import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER } from './levels.js';
+import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Upgrade, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER } from './levels.js';
 import { renderLoadSchedule } from './loadschedule.js';
 
 const $ = (s) => document.querySelector(s);
@@ -23,6 +23,7 @@ if (saved) {
 // เปิดงานรุ่นเก่า (ช่วง 1–2): จัดอุปกรณ์ในตู้ตามผังใหม่ และตัดสายที่ขั้วหายไป
 function migrateDoc() {
   store.fillDefaults();
+  lv9Upgrade(store.doc, Store); // ด่าน 9 ที่ทำค้างไว้ก่อนมีใบแจ้งซ่อม: เติมอาการจากเลขโจทย์เดิม
   for (const cu of store.doc.comps.filter((c) => c.type === 'consumer_unit')) store.reflowCabinet(cu);
   store.pruneWires();
 }

@@ -133,3 +133,17 @@ test('ด่าน 9 ใบแจ้งซ่อม: อาการตรงก
     assert.equal(lv9NextHint(d)?.id, d.lv9.faults[0].id);
   }
 });
+
+test('ด่าน 9 ที่ทำค้างไว้ก่อนมีใบแจ้งซ่อม: เติมอาการและวงจรจากเลขโจทย์เดิม', async () => {
+  const { lv9Upgrade } = await import('../js/levels.js');
+  for (const seed of [8363, 42, 7]) {
+    const d = level('lv9', { seed }).doc, want = JSON.parse(JSON.stringify(d.lv9));
+    for (const f of d.lv9.faults) { delete f.symptom; delete f.circuit; }
+    delete d.lv9.hints; delete d.lv9.hinted;
+    assert.equal(lv9Upgrade(d, Store), true);
+    assert.deepEqual(d.lv9, want, 'ได้ข้อมูลเหมือนโจทย์ใหม่ ' + seed);
+    assert.equal(lv9Upgrade(d, Store), false, 'เติมแล้วไม่ทำซ้ำ');
+  }
+  const d = level('lv9', { seed: 5 }).doc; d.lv9.faults[0].text = 'อื่น'; delete d.lv9.faults[0].circuit;
+  assert.equal(lv9Upgrade(d, Store), false, 'ข้อมูลไม่ตรงโจทย์เดิม: ไม่เติม');
+});
