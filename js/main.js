@@ -7,7 +7,7 @@ import { Editor } from './editor.js';
 import { gridSet, loadGrid, saveGrid, GRID_SIZES } from './gridset.js';
 import { buildPalette, renderProperties } from './panels.js';
 import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
-import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX } from './levels.js';
+import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER } from './levels.js';
 import { renderLoadSchedule } from './loadschedule.js';
 
 const $ = (s) => document.querySelector(s);
@@ -589,23 +589,48 @@ function renderMission() {
     const go = (seed) => { if (confirm(`เริ่มโจทย์เลข ${seed}? งานในด่านนี้จะหายไป`)) startMode('lv9', { seed }); };
     $('#lv9-go').onclick = () => { const s = lv9Seed($('#lv9-seed').value); if (!s) { status(`ใส่เลขโจทย์ 1–${LV9_SEED_MAX}`, 'warn'); return; } go(s); };
     $('#lv9-rand').onclick = () => go(1 + Math.floor(Math.random() * LV9_SEED_MAX));
+    $('#lv9-hint').onclick = (e) => { e.currentTarget.blur(); askHint(); };
     $('#lv9-point').onclick = (e) => { e.currentTarget.blur(); if (editor.mode === 'probe' && editor.probe?.kind === 'point') editor.cancel(); else editor.startProbe('point'); };
   }
 }
 
-// ด่าน 9: เลขโจทย์ ปุ่มชี้จุดเสีย และจุดที่หาเจอแล้ว
+// ด่าน 9: ใบแจ้งซ่อม ตัวนับ ปุ่มชี้จุดเสีย/ขอคำใบ้ ขั้นตอนแนะนำ และเลขโจทย์
 function lv9Box(esc) {
   const L = store.doc.lv9;
-  if (!L) return '<div class="warn-box">ไม่พบข้อมูลโจทย์ — กด "สุ่มโจทย์ใหม่"</div><div class="btn-row"><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button><input id="lv9-seed" hidden><button id="lv9-go" hidden></button><button id="lv9-point" hidden></button></div>';
+  if (!L) return '<div class="warn-box">ไม่พบข้อมูลโจทย์ — กด "สุ่มโจทย์ใหม่"</div><div class="btn-row"><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button><input id="lv9-seed" hidden><button id="lv9-go" hidden></button><button id="lv9-point" hidden></button><button id="lv9-hint" hidden></button></div>';
   const found = L.faults.filter((f) => L.found.includes(f.id));
   const pointing = editor.mode === 'probe' && editor.probe?.kind === 'point';
+  const syms = [...new Set(L.faults.map((f) => f.symptom).filter(Boolean))];
+  const hasTicket = L.faults.some((f) => 'symptom' in f || f.circuit);
+  const hints = (L.hinted || []).map((id) => L.faults.find((f) => f.id === id)).filter(Boolean);
+  const done = found.length === L.faults.length;
   return `<div class="lv9-box">
-    <div class="kv"><span>เลขโจทย์</span><b>${esc(L.seed)}</b></div>
-    <div class="btn-row lv9-seed"><input id="lv9-seed" type="number" min="1" max="${LV9_SEED_MAX}" value="${esc(L.seed)}" title="ครูใส่เลขเดียวกันให้ทั้งห้อง จะได้โจทย์เดียวกัน"><button class="btn" id="lv9-go">ใช้เลขนี้</button><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button></div>
-    <div class="kv"><span>ความคืบหน้า</span><b>เจอแล้ว ${found.length} จาก ${L.faults.length} จุด · ชี้ผิด ${Number(L.wrong) || 0} ครั้ง</b></div>
-    <button class="btn ${pointing ? 'primary' : ''} lv9-point" id="lv9-point">${pointing ? 'เลิกชี้จุดเสีย (Esc)' : 'ชี้จุดเสีย'}</button>
+    <div class="lv9-ticket"><div class="lv9-h">ใบแจ้งซ่อม · โจทย์เลข ${esc(L.seed)}</div>
+      ${hasTicket ? `<ol>${syms.map((t) => `<li>${esc(t)}</li>`).join('')}<li>${esc(LV9_HANDOVER)}</li></ol>`
+        : '<div class="note">โจทย์นี้สร้างก่อนมีใบแจ้งซ่อม — กด "เริ่มด่านนี้ใหม่" เพื่อดูใบแจ้งซ่อม</div>'}</div>
+    <div class="lv9-count ${done ? 'done' : ''}"><b>เจอแล้ว ${found.length} จาก ${L.faults.length} จุด</b><span>ชี้ผิด ${Number(L.wrong) || 0} ครั้ง · ขอคำใบ้ ${Number(L.hints) || 0} ครั้ง</span></div>
+    <div class="btn-row lv9-acts"><button class="btn ${pointing ? 'primary' : ''} lv9-point" id="lv9-point">${pointing ? 'เลิกชี้จุดเสีย (Esc)' : 'ชี้จุดเสีย'}</button><button class="btn" id="lv9-hint" ${done ? 'disabled' : ''}>ขอคำใบ้</button></div>
+    ${hints.length ? `<ul class="lv9-hints">${hints.map((f) => `<li>คำใบ้: จุดเสียจุดหนึ่งอยู่ใน${esc(LV9_CIRCUITS[f.circuit] || 'วงจรหนึ่ง')}${L.found.includes(f.id) ? ' (เจอแล้ว)' : ''}</li>`).join('')}</ul>` : ''}
     ${found.length ? `<ul class="results">${found.map((f) => `<li class="ok"><span>✓</span><div>${esc(f.text)}</div></li>`).join('')}</ul>` : ''}
+    <details class="lv9-steps" ${found.length ? '' : 'open'}><summary>ขั้นตอนแนะนำ</summary><ol>
+      <li>กด "▶ จ่ายไฟ" แล้วลองใช้ทุกอย่างตามใบแจ้งซ่อม: เปิด-ปิดสวิตช์ ดูหลอด เต้ารับ เครื่องใช้ และคำเตือนในแผงด้านขวา</li>
+      <li>ใช้ไขควงเช็คไฟ (T) หรือมัลติมิเตอร์โหมด V แตะไล่จากเบรกเกอร์ไปหาเครื่อง ดูว่าไฟไปถึงจุดไหนแล้วหายไป</li>
+      <li>กด "■ หยุดจ่ายไฟ" (หรือสับเบรกเกอร์ของวงจรลง) แล้วใช้มัลติมิเตอร์โหมด Ω หรือเสียงต่อเนื่องวัดทีละเส้นหาสายขาด และใช้เครื่องวัดฉนวน (I) วัดจากขั้ว L ออกของเบรกเกอร์ไปบาร์ G</li>
+      <li>เจอแล้วกด "ชี้จุดเสีย" แล้วคลิกสายหรืออุปกรณ์ที่เสีย ถ้าติดอยู่ กด "ขอคำใบ้" ดูว่าจุดเสียอยู่วงจรไหน</li>
+    </ol></details>
+    <div class="lv9-seedrow"><span>เปลี่ยนโจทย์</span><div class="btn-row lv9-seed"><input id="lv9-seed" type="number" min="1" max="${LV9_SEED_MAX}" value="${esc(L.seed)}" title="ครูใส่เลขเดียวกันให้ทั้งห้อง จะได้โจทย์เดียวกัน"><button class="btn" id="lv9-go">ใช้เลขนี้</button><button class="btn" id="lv9-rand">สุ่มโจทย์ใหม่</button></div></div>
   </div>`;
+}
+function askHint() {
+  const L = store.doc.lv9; if (!L) return;
+  const f = lv9NextHint(store.doc);
+  if (!f) { status('ไม่มีคำใบ้ใหม่ — ทุกจุดที่ยังไม่เจอได้คำใบ้ไปแล้ว ดูคำใบ้ในแผงโจทย์', 'warn'); return; }
+  if (!confirm('ขอคำใบ้? โปรแกรมจะบอกว่าจุดเสียจุดหนึ่งอยู่วงจรไหน (ไม่บอกสาย) และนับจำนวนครั้งที่ขอไว้')) return;
+  L.hinted = [...(L.hinted || []), f.id];
+  L.hints = (Number(L.hints) || 0) + 1;
+  addLog(`ขอคำใบ้: จุดเสียจุดหนึ่งอยู่ใน${LV9_CIRCUITS[f.circuit]}`, 'warn');
+  status(`คำใบ้: จุดเสียจุดหนึ่งอยู่ใน${LV9_CIRCUITS[f.circuit]}`);
+  refresh();
 }
 function pointFault(t) {
   const pr = editor.probe, L = store.doc.lv9;

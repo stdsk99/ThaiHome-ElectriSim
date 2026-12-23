@@ -536,6 +536,17 @@ body.touch-ui .power-badge { top: 64px; }
 
 /* ด่าน 9 หาจุดเสีย (23 ธ.ค.) */
 .lv9-box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; margin: 8px 0; background: #fffbeb; }
+.lv9-ticket { background: #fff; border: 1px dashed #d97706; border-radius: 6px; padding: 6px 8px; }
+.lv9-h { font-weight: 700; color: #92400e; margin-bottom: 4px; }
+.lv9-ticket ol, .lv9-steps ol { margin: 0; padding-left: 20px; font-size: 13px; }
+.lv9-ticket li, .lv9-steps li { margin: 2px 0; }
+.lv9-count { display: flex; flex-direction: column; align-items: center; margin: 8px 0 4px; padding: 6px; border-radius: 6px; background: #fef3c7; }
+.lv9-count b { font-size: 18px; color: #92400e; } .lv9-count span { font-size: 12px; color: #6b7280; }
+.lv9-count.done { background: #dcfce7; } .lv9-count.done b { color: #166534; }
+.lv9-acts .btn { flex: 1; }
+.lv9-hints { margin: 6px 0; padding-left: 18px; font-size: 13px; color: #1d4ed8; }
+.lv9-steps { margin-top: 6px; font-size: 13px; } .lv9-steps summary { cursor: pointer; font-weight: 700; }
+.lv9-seedrow { margin-top: 8px; font-size: 12px; color: #6b7280; }
 .lv9-seed input { width: 80px; }
-.lv9-point { width: 100%; margin-top: 6px; }
+.lv9-point { margin-top: 0; }
 #board.probing.pointing { cursor: crosshair; }
