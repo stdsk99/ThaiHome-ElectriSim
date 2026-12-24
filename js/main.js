@@ -692,11 +692,12 @@ function renderSolarPanel(el, mode) {
         <div class="btn-row"><button class="btn" id="pv-grid"></button></div>
         <div class="pv-read" id="pv-read"></div>
       </div>
-      <details class="pv-try" open><summary>ลองทำ 4 อย่าง</summary><ol>
+      <details class="pv-try" open><summary>ลองทำ 5 อย่าง</summary><ol>
         <li>เลื่อนแสงแดดขึ้นช้า ๆ ดูมิเตอร์เปลี่ยนจาก "ซื้อไฟ" เป็น "ขายคืน"</li>
         <li>ตั้งแสงแดด 70% แล้วสับ C3 (แอร์) ลง ดูมิเตอร์ขายไฟคืน จากนั้นสับขึ้นเพื่อเปิดแอร์ ดูมิเตอร์กลับมาซื้อไฟ</li>
         <li>กด "ทำให้ไฟการไฟฟ้าดับ" อินเวอร์เตอร์หยุดทันทีแม้มีแดด · กดให้ไฟกลับมา แล้วดูอินเวอร์เตอร์นับถอยหลัง ${PV_RECONNECT_S} วินาทีก่อนจ่าย</li>
         <li>สับเมน MB1 ลง แล้วใช้ไขควงเช็คไฟ (T) แตะขั้ว L ของเต้ารับ P1 · จากนั้นตั้ง "ระบบกันไฟย้อน" ของ INV1 เป็น "เสีย" แล้วแตะซ้ำ ไขควงจะติด จึงต้องสับ C4 ของอินเวอร์เตอร์ลงด้วยทุกครั้งก่อนทำงาน</li>
+        <li>สลับปลายสายแผง (+ ไป PV−, − ไป PV+) ดูอินเวอร์เตอร์ขึ้น "แผงสลับขั้ว" และหยุดจ่าย แล้วต่อกลับให้ถูก · ถอดสายแผงออกเส้นหนึ่ง อินเวอร์เตอร์ก็หยุดจ่ายเช่นกัน</li>
       </ol></details>
       <div class="btn-row"><button class="btn" id="pv-answer">ดูเฉลย</button><button class="btn" id="btn-restart">เริ่มใหม่</button></div>
       <div class="note small-note">${esc(SOLAR_NOTE)}</div>

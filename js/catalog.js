@@ -61,6 +61,9 @@ export const WIRE_TYPES = {
   G:   { label: 'G ดิน (เขียว-เหลือง)',        color: '#1f9d3a', stripe: '#f2c500' },
   SWG: { label: 'SW / Traveler (เทา)',       color: '#8a8a8a' },
   SWB: { label: 'SW / Traveler (ดำ)',        color: '#222222' },
+  // สาย DC จากแผงโซล่าเซลล์ (dc: แสดงในรายการสีสายเฉพาะโหมดโซล่าเซลล์ หรือเมื่อสายนั้นเป็นสาย DC อยู่แล้ว)
+  DCP: { label: 'DC + จากแผงโซล่า (แดง)',     color: '#d62828', dc: true },
+  DCN: { label: 'DC − จากแผงโซล่า (ดำ)',      color: '#1a1a1a', dc: true },
 };
 export const WIRE_SIZES = [1.5, 2.5, 4, 6, 10, 16];
 
@@ -475,14 +478,29 @@ export const DEFS = {
         options: [{ value: 'ok', label: 'ปกติ (ไฟการไฟฟ้าหายแล้วหยุดจ่าย)' }, { value: 'fail', label: 'เสีย (ยังจ่ายไฟต่อเมื่อไฟการไฟฟ้าหาย)' }] },
     },
     state: {},
-    box: () => ({ x: -70, y: -50, w: 140, h: 170 }),
+    box: () => ({ x: -70, y: -50, w: 140, h: 130 }),
     terms: () => [
       { id: 'L', x: -20, y: -60, kind: 'L', label: 'L (AC ออก)' },
       { id: 'N', x: 0, y: -60, kind: 'N', label: 'N (AC ออก)' },
       { id: 'G', x: 20, y: -60, kind: 'G', label: 'G (โครงโลหะ)' },
+      { id: 'PVP', x: 80, y: 20, kind: 'DCP', label: 'PV+ (DC เข้าจากแผง)' },
+      { id: 'PVN', x: 80, y: 50, kind: 'DCN', label: 'PV− (DC เข้าจากแผง)' },
     ],
     links: () => [], loads: () => [],
     inverter: true,
+  },
+  // แผงโซล่าเซลล์ (ทั้งชุดรวมเป็นแผงเดียว) วางไว้บนหลังคา · นักศึกษาเดินสาย + − เข้าขั้ว PV+ PV− ของอินเวอร์เตอร์เอง
+  // ไม่คิดแรงดัน/กระแส DC จริง: กำลังที่จ่ายยังคิดจากขนาดอินเวอร์เตอร์ × แสงแดด (solar.js)
+  pv_panel: {
+    name: 'แผงโซล่าเซลล์ (บนหลังคา)', group: 'โซล่าเซลล์', din: 0, prefix: 'PV',
+    props: {}, state: {},
+    box: () => ({ x: -110, y: -60, w: 220, h: 120 }),
+    terms: () => [
+      { id: 'P', x: -20, y: 70, kind: 'DCP', label: '+ (DC ออก)' },
+      { id: 'M', x: 20, y: 70, kind: 'DCN', label: '− (DC ออก)' },
+    ],
+    links: () => [], loads: () => [],
+    pvPanel: true,
   },
 };
 
@@ -612,6 +630,7 @@ export const PALETTE = [
   { type: 'load', label: 'ปั๊มน้ำ', preset: { kind: 'pump', W: 750, PF: 0.8 }, sub: 'เต้ารับและเครื่องใช้' },
   { type: 'load', label: 'โหลดทั่วไป', preset: { kind: 'general', W: 1000, PF: 1 }, sub: 'เต้ารับและเครื่องใช้' },
   // solar: แสดงเฉพาะในโหมดโซล่าเซลล์
+  { type: 'pv_panel', solar: true, tip: 'แผงโซล่าเซลล์บนหลังคา · เดินสาย + (แดง) และ − (ดำ) เข้าขั้ว PV+ PV− ของอินเวอร์เตอร์ · สว่างตามแถบแสงแดด' },
   { type: 'inverter', solar: true, tip: 'อินเวอร์เตอร์ออนกริด (ฝั่ง AC) ต่อเข้าลูกย่อยของตัวเองในตู้ · จ่ายไฟตามแสงแดด และหยุดจ่ายเมื่อไฟการไฟฟ้าหาย' },
 ];
 
@@ -635,5 +654,5 @@ export function termWorld(comp, termId) {
 
 // สีสายแนะนำจากชนิดขั้วต้นทาง
 export function suggestWireType(kind) {
-  return kind === 'N' ? 'N' : kind === 'G' ? 'G' : kind === 'SW' ? 'SWG' : 'L';
+  return kind === 'N' ? 'N' : kind === 'G' ? 'G' : kind === 'SW' ? 'SWG' : kind === 'DCP' ? 'DCP' : kind === 'DCN' ? 'DCN' : 'L';
 }

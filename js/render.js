@@ -174,21 +174,41 @@ function drawShape(c, info, ui) {
         ${faultBadge(s)}`;
     }
     case 'inverter': {
-      // อินเวอร์เตอร์ออนกริด (ฝั่ง AC) · ไฟสถานะ + จอ · แผงโซล่าเซลล์เป็นภาพประกอบ (ไม่เดินสาย DC)
-      const pv = info?.pv, sun = ui?.solar ? ui.pvSun || 0 : 0;
+      // อินเวอร์เตอร์ออนกริด · ไฟสถานะ + จอ · ขั้ว AC (L N G) ด้านบน · ขั้ว DC (PV+ PV−) ด้านขวา รับสายจากแผงโซล่าเซลล์
+      const pv = info?.pv, dcl = pv?.dcLink || info?.pvDcLink;
       const left = ui?.pvWait?.get(c.id);
-      const st = !pv ? ['off', ui?.solar ? 'ยังไม่จ่ายไฟ' : 'ใช้ในโหมดโซล่า'] : pv.status === 'grid' ? ['ok', `จ่ายไฟ ${(pv.P / 1000).toFixed(2)} kW`]
+      const DCST = { 'pv-none': ['off', 'ยังไม่ต่อแผง'], 'pv-rev': ['bad', 'แผงสลับขั้ว'], 'pv-short': ['bad', 'DC ลัดวงจร'], 'pv-mix': ['bad', 'สาย DC ผิด'] };
+      const st = !pv ? ['off', ui?.solar ? 'ยังไม่จ่ายไฟ' : 'ใช้ในโหมดโซล่า'] : DCST[pv.status] ? DCST[pv.status] : pv.status === 'grid' ? ['ok', `จ่ายไฟ ${(pv.P / 1000).toFixed(2)} kW`]
         : pv.status === 'wait' ? ['wait', `รอต่อกลับ ${Math.ceil(left ?? 0)} วิ`] : pv.status === 'island' ? ['bad', 'ไฟย้อน!']
         : pv.status === 'nosun' ? ['off', 'ไม่มีแดด'] : pv.swapped ? ['bad', 'L/N สลับ'] : pv.status === 'overload' ? ['bad', 'เกินกำลัง หยุด'] : ['off', 'หยุดจ่าย'];
-      const cells = [0, 1, 2].map((i) => `<rect x="${-46 + i * 32}" y="72" width="28" height="18" class="pv-cell"/>`).join('');
-      return `<rect x="-70" y="-50" width="140" height="120" rx="8" class="body inverter"/>
+      const dcTxt = dcl === 'ok' ? ['pv-dc-on', 'DC จากแผง: ต่อถูกขั้ว'] : dcl === 'rev' ? ['pv-dc-bad', 'DC จากแผง: สลับขั้ว'] : dcl === 'short' || dcl === 'mix' ? ['pv-dc-bad', 'DC จากแผง: ต่อผิด'] : ['muted', 'DC จากแผง: ยังไม่ต่อ'];
+      return `<rect x="-70" y="-50" width="140" height="130" rx="8" class="body inverter"/>
         <text x="0" y="-32" class="small b">อินเวอร์เตอร์ ${invKW(c)} kW</text>
         <rect x="-52" y="-22" width="104" height="26" rx="3" class="lcd pv-lcd-${st[0]}"/>
         <text x="0" y="-4" class="lcd-txt">${esc(st[1])}</text>
-        <circle cx="-44" cy="20" r="6" class="pv-led pv-led-${st[0]}"/><text x="-32" y="24" class="tiny" text-anchor="start">AC ออก (L N G)</text>
-        <text x="0" y="44" class="tiny ${sun > 0 ? 'pv-dc-on' : 'muted'}">${sun > 0 ? 'ฝั่ง DC จากแผง: มีไฟ' : 'ฝั่ง DC จากแผง: ไม่มีแดด'}</text>
-        <line x1="0" y1="70" x2="0" y2="72" class="pv-dc-line"/>${cells}
-        <text x="0" y="104" class="tiny muted">แผงโซล่าเซลล์ (แดด ${Math.round(sun * 100)}%)</text>`;
+        <circle cx="-48" cy="20" r="6" class="pv-led pv-led-${st[0]}"/><text x="-38" y="24" class="tiny" text-anchor="start">AC ออก (บน)</text>
+        <text x="62" y="24" class="tiny" text-anchor="end">PV+</text><text x="62" y="54" class="tiny" text-anchor="end">PV−</text>
+        <text x="-62" y="70" class="tiny ${dcTxt[0]}" text-anchor="start">${dcTxt[1]}</text>`;
+    }
+    case 'pv_panel': {
+      // แผงโซล่าเซลล์บนหลังคา · สว่างตามแถบแสงแดด · ขั้ว + − ด้านล่าง (นักศึกษาเดินสายเข้า PV+ PV− ของอินเวอร์เตอร์เอง)
+      const sun = ui?.solar ? ui.pvSun || 0 : 0, pp = info?.pvPanel;
+      const cells = [];
+      for (let r = 0; r < 2; r++) for (let i = 0; i < 4; i++) cells.push(`<rect x="${-100 + i * 50}" y="${-46 + r * 42}" width="46" height="38" class="pv-glass"/>`);
+      const shine = `<path d="M-100 -46 L-30 -46 L-90 32 L-100 32 Z" class="pv-shine" opacity="${(0.05 + sun * 0.3).toFixed(2)}"/>`;
+      const kw = (w) => (w / 1000).toFixed(2);
+      const txt = !pp ? ['', `แดด ${Math.round(sun * 100)}%`]
+        : pp.dc === 'ok' ? [pp.P > 0 ? 'on' : '', `แดด ${Math.round(sun * 100)}% · ผลิตได้ ${kw(pp.avail)} kW${pp.P > 0 ? ` · ส่งให้ ${pp.invLabel}` : ''}`]
+        : pp.dc === 'rev' ? ['', `แดด ${Math.round(sun * 100)}% · ต่อเข้า ${pp.invLabel} สลับขั้ว`]
+        : pp.dc === 'short' || pp.dc === 'mix' ? ['', `แดด ${Math.round(sun * 100)}% · ต่อสายผิด`]
+        : ['', `แดด ${Math.round(sun * 100)}% · ยังไม่ต่อเข้าอินเวอร์เตอร์`];
+      return `<g class="pv-panel ${sun > 0.05 ? 'pv-lit' : ''}">
+        <line x1="-130" y1="58" x2="130" y2="58" class="pv-roof"/>
+        <rect x="-110" y="-56" width="220" height="100" rx="4" class="pv-frame"/>
+        ${cells.join('')}${shine}
+        <rect x="-34" y="44" width="68" height="14" rx="2" class="pv-jbox"/>
+        <text x="-20" y="55" class="tiny" fill="#fff">+</text><text x="20" y="55" class="tiny" fill="#fff">−</text>
+        <text x="0" y="-84" class="tiny pv-txt ${txt[0]}">แผงโซล่าเซลล์ · ${esc(txt[1])}</text></g>`;
     }
     default: return `<rect x="-20" y="-20" width="40" height="40" class="body"/>`;
   }

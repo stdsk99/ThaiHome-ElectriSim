@@ -16,7 +16,8 @@ test('โหมดโซล่าอยู่ในรายการโหม�
   const d = house(false);
   assert.equal(d.wires.length, 0);
   assert.equal(d.sun, SUN_DEFAULT);
-  for (const l of ['MB1', 'C1', 'C2', 'C3', 'C4', 'S1', 'H1', 'P1', 'AC1', 'INV1']) assert.ok(byLabel(d, l), l);
+  for (const l of ['MB1', 'C1', 'C2', 'C3', 'C4', 'S1', 'H1', 'P1', 'AC1', 'INV1', 'PV1']) assert.ok(byLabel(d, l), l);
+  assert.equal(byLabel(d, 'PV1').type, 'pv_panel');
   assert.equal(PV_RECONNECT_S, 10);
 });
 
@@ -94,4 +95,62 @@ test('หยุดจ่ายไฟ (dead): อินเวอร์เตอ�
   const d = house();
   const r = solve(d, { dead: true, solar: { sun: 100 } });
   assert.equal(r.pv, undefined);
+});
+
+// ---------- แผงโซล่าเซลล์ (สายฝั่ง DC: นักศึกษาเดินเอง) ----------
+const dcWires = (d) => d.wires.filter((w) => w.props.type === 'DCP' || w.props.type === 'DCN');
+
+test('เฉลยมีสายแผง + − ครบ 2 เส้น ต่อถูกขั้ว · ป้ายแผงบอกกำลังที่ผลิตได้', () => {
+  const d = house();
+  const pv = byLabel(d, 'PV1'), iv = inv(d);
+  const ws = dcWires(d);
+  assert.equal(ws.length, 2);
+  assert.ok(ws.some((w) => w.from.c === pv.id && w.from.t === 'P' && w.to.c === iv.id && w.to.t === 'PVP'));
+  assert.ok(ws.some((w) => w.from.c === pv.id && w.from.t === 'M' && w.to.c === iv.id && w.to.t === 'PVN'));
+  const r = solve(d, { solar: { sun: 70 } });
+  assert.equal(r.comps[iv.id].pv.dcLink, 'ok');
+  assert.equal(r.comps[pv.id].pvPanel.dc, 'ok');
+  assert.ok(Math.abs(r.comps[pv.id].pvPanel.avail - 2100) < 1);
+  assert.ok(Math.abs(r.comps[pv.id].pvPanel.P - 2100) < 1);
+  assert.ok(!r.warnings.some((w) => w.includes('สลับขั้ว + −')));
+});
+
+test('ไม่ต่อสายแผง: อินเวอร์เตอร์ไม่จ่าย แม้ต่อฝั่ง AC ครบและมีแดด', () => {
+  const d = house();
+  d.wires = d.wires.filter((w) => !dcWires(d).includes(w));
+  const r = solve(d, { solar: { sun: 100 } });
+  assert.equal(r.comps[inv(d).id].pv.status, 'pv-none');
+  assert.equal(r.pv.gen, 0);
+  assert.ok(r.notes.some((n) => n.includes('ยังไม่ได้ต่อสายจากแผง')));
+  // ต่อเส้นเดียวก็ยังไม่จ่าย
+  const d2 = house(); d2.wires = d2.wires.filter((w) => w.props.type !== 'DCN');
+  assert.equal(solve(d2, { solar: { sun: 100 } }).comps[inv(d2).id].pv.status, 'pv-none');
+});
+
+test('ต่อสายแผงสลับขั้ว: อินเวอร์เตอร์ไม่จ่าย + คำเตือน · กันไฟย้อนเสียก็ไม่เกิดไฟย้อน', () => {
+  const d = house();
+  for (const w of dcWires(d)) w.to.t = w.to.t === 'PVP' ? 'PVN' : 'PVP';
+  const r = solve(d, { solar: { sun: 100 } });
+  assert.equal(r.comps[inv(d).id].pv.status, 'pv-rev');
+  assert.equal(r.pv.gen, 0);
+  assert.ok(r.warnings.some((w) => w.includes('สลับขั้ว + −')));
+  inv(d).props.anti = 'fail'; byLabel(d, 'MB1').state.on = false;
+  const r2 = solve(d, { solar: { sun: 100 } });
+  assert.notEqual(r2.comps[inv(d).id].pv.status, 'island');
+  // หยุดจ่ายไฟ (ยังไม่กดจ่ายไฟ) ก็เตือนสายสลับขั้วแล้ว
+  const dead = solve(d, { dead: true, solar: { sun: 100 } });
+  assert.ok(dead.warnings.some((w) => w.includes('สลับขั้ว + −')));
+});
+
+test('PV+ ต่อถึง PV− / สายแผงไปต่อขั้ว AC: เตือนและไม่จ่าย', () => {
+  const d = house();
+  const w = dcWires(d).find((x) => x.props.type === 'DCN'); w.to.t = 'PVP';
+  const r = solve(d, { solar: { sun: 100 } });
+  assert.equal(r.comps[inv(d).id].pv.status, 'pv-short');
+  assert.ok(r.warnings.some((x) => x.includes('ลัดวงจรฝั่ง DC')));
+  const d2 = house();
+  const w2 = dcWires(d2).find((x) => x.props.type === 'DCN'); w2.to.t = 'N';
+  const r2 = solve(d2, { solar: { sun: 100 } });
+  assert.ok(r2.warnings.some((x) => x.includes('ห้ามต่อสายแผงปนกับวงจรไฟบ้าน') || x.includes('ต้องเข้าขั้ว PV+ PV−')));
+  assert.equal(r2.pv.gen, 0);
 });

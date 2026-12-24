@@ -97,6 +97,7 @@ export const MODES = [
       'วางอุปกรณ์ไว้ให้แล้ว ยังไม่ได้เดินสาย: เดินสายมิเตอร์ → เมน, สาย N ออกของเมน → บาร์ N, จุด N-G และบาร์ G → หลักดิน',
       'ต่อหลอดไฟ H1 (ผ่านสวิตช์ S1) เต้ารับ P1 และแอร์ AC1 เข้าลูกย่อย C1 C2 C3',
       'ต่ออินเวอร์เตอร์ INV1 (ฝั่ง AC: L N G) เข้าลูกย่อยของมันเอง C4 และบาร์ N/G',
+      'เดินสายจากแผงโซล่าเซลล์ PV1 บนหลังคา: ขั้ว + (สายแดง) เข้า PV+ และขั้ว − (สายดำ) เข้า PV− ของ INV1',
       'กด "▶ จ่ายไฟ" แล้วดูมิเตอร์ว่ากำลังซื้อไฟหรือขายไฟคืน · ติดตรงไหน กด "ดูเฉลย"',
     ],
   },
@@ -349,7 +350,12 @@ export function buildSolarHouse(store, { wired = false } = {}) {
   const p1 = b.add('socket', cu.x + 340, y0 + 160, { plugW: 1000 }, { label: 'P1' });
   const ac = b.add('load', cu.x + 620, y0 + 160, { kind: 'air', W: 1200, PF: 0.9 }, { label: 'AC1' });
   const inv = b.add('inverter', cu.x + 920, y0 + 160, { kw: 3 }, { label: 'INV1' });
+  // แผงโซล่าเซลล์ วางสูงไว้ด้านขวาเหมือนอยู่บนหลังคา (ไม่ต่อสายไว้ให้ นักศึกษาเดินสาย + − เข้าอินเวอร์เตอร์เอง)
+  const pv = b.add('pv_panel', inv.x + 300, cu.y + 40, {}, { label: 'PV1' });
   if (!wired) return;
+  const pvP = b.T(pv, 'P'), pvM = b.T(pv, 'M'), iP = b.T(inv, 'PVP'), iM = b.T(inv, 'PVN');
+  b.wire(pv, 'P', inv, 'PVP', { type: 'DCP', size: 4, length: 10 }, [[pvP.x, iP.y]]);
+  b.wire(pv, 'M', inv, 'PVN', { type: 'DCN', size: 4, length: 10 }, [[pvM.x, iM.y]]);
   const lane = (i) => bottom + 50 + i * 60;
   const nRoute = (nt, i, to, tt, props) => {
     const nP = b.T(cu, nt), z = b.T(to, tt), x = cu.x - 20 - i * 12, y = lane(i) + 20;
