@@ -50,15 +50,15 @@ function drawShape(c, info, ui) {
   switch (c.type) {
     case 'meter': {
       // โหมดโซล่าเซลล์ (ui.pvSum): มิเตอร์ 2 ทิศทาง บอกซื้อไฟ / ขายไฟคืน
-      const pv = ui?.pvSum;
-      const lcd = !pv ? 'kWh 0 0 1 2 3'
+      const pv = ui?.pvSum, two = !!ui?.solar;
+      const lcd = !pv ? (two ? '0.00 kW' : 'kWh 0 0 1 2 3')
         : pv.gridDown ? 'การไฟฟ้าไฟดับ' : pv.sell > 0 ? `ขายคืน ${(pv.sell / 1000).toFixed(2)} kW` : pv.buy > 0 ? `ซื้อไฟ ${(pv.buy / 1000).toFixed(2)} kW` : '0.00 kW';
       const dir = !pv || pv.gridDown ? '' : pv.sell > 0 ? '<text x="0" y="16" class="small b pv-sell-txt">◀ ไฟออกไปการไฟฟ้า</text>' : pv.buy > 0 ? '<text x="0" y="16" class="small b pv-buy-txt">ไฟเข้าบ้าน ▶</text>' : '';
       return `<rect x="-60" y="-70" width="120" height="140" rx="10" class="body meter"/>
         <rect x="-44" y="-52" width="88" height="34" rx="3" class="lcd${pv?.sell > 0 ? ' lcd-sell' : ''}"/>
         <text x="0" y="-30" class="lcd-txt">${esc(lcd)}</text>
-        ${pv ? dir : '<circle cx="0" cy="10" r="16" class="dial"/><line x1="-14" y1="10" x2="14" y2="10" class="dial-line"/>'}
-        <text x="0" y="45" class="small b">${pv ? 'มิเตอร์ 2 ทิศทาง' : 'มิเตอร์ 1 เฟส'}</text><text x="0" y="60" class="small">${esc(p.rating)}</text>
+        ${two ? dir : '<circle cx="0" cy="10" r="16" class="dial"/><line x1="-14" y1="10" x2="14" y2="10" class="dial-line"/>'}
+        <text x="0" y="45" class="small b">${two ? 'มิเตอร์ 2 ทิศทาง' : 'มิเตอร์ 1 เฟส'}</text><text x="0" y="60" class="small">${esc(p.rating)}</text>
         ${s.blown ? '<line x1="-56" y1="-66" x2="56" y2="66" class="blown"/><line x1="56" y1="-66" x2="-56" y2="66" class="blown"/><text x="0" y="-60" class="small blown-txt">ฟิวส์การไฟฟ้าขาด</text>' : ''}`;
     }
     case 'earth_rod':
@@ -175,9 +175,9 @@ function drawShape(c, info, ui) {
     }
     case 'inverter': {
       // อินเวอร์เตอร์ออนกริด (ฝั่ง AC) · ไฟสถานะ + จอ · แผงโซล่าเซลล์เป็นภาพประกอบ (ไม่เดินสาย DC)
-      const pv = info?.pv, sun = ui?.pvSum ? ui.pvSum.sun : 0;
+      const pv = info?.pv, sun = ui?.solar ? ui.pvSun || 0 : 0;
       const left = ui?.pvWait?.get(c.id);
-      const st = !pv ? ['off', 'ไม่ทำงาน'] : pv.status === 'grid' ? ['ok', `จ่ายไฟ ${(pv.P / 1000).toFixed(2)} kW`]
+      const st = !pv ? ['off', ui?.solar ? 'ยังไม่จ่ายไฟ' : 'ใช้ในโหมดโซล่า'] : pv.status === 'grid' ? ['ok', `จ่ายไฟ ${(pv.P / 1000).toFixed(2)} kW`]
         : pv.status === 'wait' ? ['wait', `รอต่อกลับ ${Math.ceil(left ?? 0)} วิ`] : pv.status === 'island' ? ['bad', 'ไฟย้อน!']
         : pv.status === 'nosun' ? ['off', 'ไม่มีแดด'] : pv.swapped ? ['bad', 'L/N สลับ'] : pv.status === 'overload' ? ['bad', 'เกินกำลัง หยุด'] : ['off', 'หยุดจ่าย'];
       const cells = [0, 1, 2].map((i) => `<rect x="${-46 + i * 32}" y="72" width="28" height="18" class="pv-cell"/>`).join('');
@@ -186,7 +186,7 @@ function drawShape(c, info, ui) {
         <rect x="-52" y="-22" width="104" height="26" rx="3" class="lcd pv-lcd-${st[0]}"/>
         <text x="0" y="-4" class="lcd-txt">${esc(st[1])}</text>
         <circle cx="-44" cy="20" r="6" class="pv-led pv-led-${st[0]}"/><text x="-32" y="24" class="tiny" text-anchor="start">AC ออก (L N G)</text>
-        <text x="0" y="44" class="tiny ${pv?.dc ? 'pv-dc-on' : 'muted'}">${pv?.dc || sun > 0 ? 'ฝั่ง DC จากแผง: มีไฟ' : 'ฝั่ง DC จากแผง: ไม่มีแดด'}</text>
+        <text x="0" y="44" class="tiny ${sun > 0 ? 'pv-dc-on' : 'muted'}">${sun > 0 ? 'ฝั่ง DC จากแผง: มีไฟ' : 'ฝั่ง DC จากแผง: ไม่มีแดด'}</text>
         <line x1="0" y1="70" x2="0" y2="72" class="pv-dc-line"/>${cells}
         <text x="0" y="104" class="tiny muted">แผงโซล่าเซลล์ (แดด ${Math.round(sun * 100)}%)</text>`;
     }

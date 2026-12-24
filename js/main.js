@@ -328,6 +328,7 @@ function updateProbe() {
 function refresh(opts = {}) {
   if (opts.solve !== false) simulate();
   const solarMode = store.doc.mode === 'solar';
+  ui.solar = solarMode; ui.pvSun = solarMode ? docSun(store.doc) / 100 : 0;
   ui.pvSum = solarMode ? sim?.pv || null : null; ui.pvWait = ui.pv.wait;
   if (ui.palSolar !== solarMode) { // แถบอุปกรณ์: อินเวอร์เตอร์แสดงเฉพาะโหมดโซล่าเซลล์
     ui.palSolar = solarMode;
