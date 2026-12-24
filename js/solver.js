@@ -16,7 +16,7 @@ import {
   DEFAULT_WIRE, magMultiple, meterMaxA, CU, BUS_MAINS, isPlugOn, busRating, cuZone, cuFeedZone, hasRcdSlot,
   docClock, dimFactor, timedClosed, JOINT_WARM_W, JOINT_HOT_W,
 } from './catalog.js';
-import { pvSources, pvIslandCheck, pvSummary, isInverter } from './solar.js';
+import { pvSources, pvIslandCheck, pvSummary, isInverter, hasSolar, pvDcLinks, pvDcWarnings, invKW } from './solar.js';
 
 export const key = (cid, tid) => cid + ':' + tid;
 export const TRUE_EARTH = '__TRUE_EARTH';
@@ -593,6 +593,18 @@ export function solve(circuit, opts = {}) {
     for (const [id, info] of Object.entries(an?.pv || {})) comps[id] = { ...(comps[id] || {}), on: info.P > 0, pv: info };
     if (gridDown && meter && (volt(Lk) ?? 0) > V_NOMINAL / 2) warnings.push(`อันตราย: ไฟจากอินเวอร์เตอร์ย้อนออกไปถึงมิเตอร์และสายของการไฟฟ้า ขณะที่ไฟการไฟฟ้าดับ — ช่างที่ซ่อมสายนอกบ้านอาจถูกไฟดูด`);
     res.pv = pvSummary(circuit, res, mx.pv, an ? an.totalI : 0);
+  }
+  // ---- โหมดโซล่าเซลล์: สายแผง (ฝั่ง DC) ตรวจจากการต่อสายอย่างเดียว ทำทั้งตอนจ่ายไฟและหยุดจ่ายไฟ ----
+  if (opts.solar && hasSolar(circuit)) {
+    const links = pvDcLinks(circuit, g, key);
+    pvDcWarnings(circuit, links, warnings, notes);
+    const sun = Math.max(0, Math.min(100, Number(opts.solar.sun) || 0)) / 100;
+    for (const [id, x] of Object.entries(links.panel)) {
+      const inv = x.inv ? circuit.comps.find((c) => c.id === x.inv) : null, ok = x.dc === 'ok';
+      comps[id] = { ...(comps[id] || {}), pvPanel: { inv: x.inv, invLabel: inv?.label || '', dc: x.dc, avail: ok ? invKW(inv) * 1000 * sun : 0, P: ok ? comps[x.inv]?.pv?.P || 0 : 0 } };
+    }
+    for (const [id, x] of Object.entries(links.inv)) comps[id] = { ...(comps[id] || {}), pvDcLink: x.dc };
+    res.pvDc = links;
   }
   return res;
 }

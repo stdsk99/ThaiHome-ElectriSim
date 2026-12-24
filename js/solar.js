@@ -1,4 +1,5 @@
-// solar.js — โหมดโซล่าเซลล์ (ฝั่ง AC เท่านั้น): อินเวอร์เตอร์ออนกริดเป็นกล่องเดียว ไม่เดินสาย DC/สตริง/แบตเตอรี่
+// solar.js — โหมดโซล่าเซลล์: อินเวอร์เตอร์ออนกริด + แผงโซล่าเซลล์ 1 แผง (เดินสาย DC + − เข้าอินเวอร์เตอร์เอง)
+// ไม่คิดไฟฟ้าฝั่ง DC จริง (แรงดันแผง สตริง แบตเตอรี่): ตรวจแค่ว่าสายแผงต่อถูกขั้วหรือไม่
 // ไฟล์นี้ไม่ใช้ window/document จึงรัน Unit Test ใน Node.js ได้
 //
 // แกนจำลองเดิม (solver.js) เรียกไฟล์นี้เฉพาะเมื่อ solve() ได้ opts.solar และบนกระดานมีอินเวอร์เตอร์
@@ -15,13 +16,76 @@ import { DEFS, V_NOMINAL } from './catalog.js';
 export const PV_RECONNECT_S = 10;     // วินาทีบนจอ ก่อนต่อกลับหลังไฟการไฟฟ้ามา (ตั้งเองเพื่อการสอน)
 export const SUN_DEFAULT = 70;        // แสงแดดเริ่มต้น (%) · บ้านตัวอย่างใช้ไฟราว 2.2 kW: 70% ยังซื้อไฟเล็กน้อย ปิดแอร์แล้วขายคืน
 export const SOLAR_NOTE =
-  'โหมดโซล่าเซลล์คิดแบบง่ายเพื่อการเรียน: อินเวอร์เตอร์จ่ายไฟ = ขนาด × แสงแดด ไม่คิดอุณหภูมิแผง มุมเฟส และการสูญเสีย · ' +
+  'โหมดโซล่าเซลล์คิดแบบง่ายเพื่อการเรียน: อินเวอร์เตอร์จ่ายไฟ = ขนาด × แสงแดด เมื่อต่อสายแผงถูกขั้ว · ไม่คิดแรงดัน/กระแสฝั่ง DC อุณหภูมิแผง มุมเฟส และการสูญเสีย · ' +
   'เวลารอต่อกลับ 10 วินาทีบนจอเป็นค่าที่ตั้งเองเพื่อการสอน · ค่าในโหมดนี้ไม่ใช่ข้อกำหนดของ กฟภ./กฟน. ' +
   '(ขนาดที่ขายไฟคืนได้ อัตรารับซื้อ อินเวอร์เตอร์ที่ขึ้นทะเบียน เวลาหยุดจ่าย/ต่อกลับ และป้ายเตือน ต้องตรวจกับประกาศของการไฟฟ้าก่อนใช้สอน)';
 
 export const isInverter = (c) => !!DEFS[c.type]?.inverter;
+export const isPanel = (c) => !!DEFS[c.type]?.pvPanel;
+export const hasSolar = (circuit) => circuit.comps.some((c) => isInverter(c) || isPanel(c));
 export function invKW(c) { return Number(c.props?.kw) === 5 ? 5 : 3; }
 export function docSun(doc) { const v = Number(doc?.sun); return Number.isFinite(v) && v >= 0 && v <= 100 ? v : SUN_DEFAULT; }
+
+/**
+ * ตรวจสายฝั่ง DC: แผงโซล่าเซลล์ต่อเข้าขั้ว PV+ PV− ของอินเวอร์เตอร์ถูกขั้วหรือไม่ (ดูจากการเชื่อมต่อของสายเท่านั้น)
+ * dc ของอินเวอร์เตอร์: 'ok' ถูกขั้ว · 'rev' สลับ + − · 'short' PV+ ต่อถึง PV− · 'mix' สาย DC ไปต่อกับขั้ว AC · 'none' ยังไม่ต่อแผง
+ * @returns { inv: {id: {dc, panel}}, panel: {id: {inv, dc}} }
+ */
+export function pvDcLinks(circuit, g, key) {
+  const out = { inv: {}, panel: {} };
+  const panels = circuit.comps.filter(isPanel), invs = circuit.comps.filter(isInverter);
+  const root = (c, t) => g.dsu.find(key(c, t));
+  // ราก (กลุ่มขั้วที่ต่อถึงกัน) ที่มีขั้วชนิดอื่นที่ไม่ใช่ DC ปนอยู่ = สาย DC ไปต่อกับขั้ว AC
+  const acRoots = new Set();
+  for (const c of circuit.comps) for (const t of DEFS[c.type]?.terms(c.props) || []) {
+    if (t.kind === 'DCP' || t.kind === 'DCN') continue;
+    const r = root(c.id, t.id); if (r !== null) acRoots.add(r);
+  }
+  for (const p of panels) out.panel[p.id] = { inv: null, dc: 'none' };
+  for (const c of invs) {
+    const rP = root(c.id, 'PVP'), rM = root(c.id, 'PVN');
+    let dc = 'none', panel = null;
+    if ((rP !== null && acRoots.has(rP)) || (rM !== null && acRoots.has(rM))) dc = 'mix';
+    else if (rP !== null && rP === rM) dc = 'short';
+    // ขั้ว + กับ − ของแผงต่อมาถึงขั้วเดียวกันของอินเวอร์เตอร์ = ลัดวงจรแผง
+    else {
+      const sp = panels.find((p) => { const a = root(p.id, 'P'); return a !== null && a === root(p.id, 'M') && (a === rP || a === rM); });
+      if (sp) { dc = 'short'; panel = sp.id; }
+    }
+    if (dc === 'none') {
+      const ok = panels.find((p) => root(p.id, 'P') === rP && rP !== null && root(p.id, 'M') === rM && rM !== null);
+      const rev = !ok && panels.find((p) => root(p.id, 'P') === rM && rM !== null && root(p.id, 'M') === rP && rP !== null);
+      if (ok) { dc = 'ok'; panel = ok.id; } else if (rev) { dc = 'rev'; panel = rev.id; }
+    }
+    out.inv[c.id] = { dc, panel };
+    if (panel && out.panel[panel].inv === null) out.panel[panel] = { inv: c.id, dc };
+  }
+  // แผงที่ขั้ว + ต่อถึงขั้ว − ของตัวเอง (ลัดวงจรฝั่ง DC) หรือต่อเข้าขั้ว AC
+  for (const p of panels) {
+    const rP = root(p.id, 'P'), rM = root(p.id, 'M');
+    if (out.panel[p.id].inv) continue;
+    if ((rP !== null && acRoots.has(rP)) || (rM !== null && acRoots.has(rM))) out.panel[p.id].dc = 'mix';
+    else if (rP !== null && rP === rM) out.panel[p.id].dc = 'short';
+  }
+  return out;
+}
+
+// คำเตือน/หมายเหตุฝั่ง DC (ใช้ได้ทั้งตอนจ่ายไฟและหยุดจ่ายไฟ เพราะดูจากสายอย่างเดียว)
+export function pvDcWarnings(circuit, links, warnings, notes) {
+  const label = (id) => circuit.comps.find((x) => x.id === id)?.label || id;
+  for (const [id, x] of Object.entries(links.inv)) {
+    if (x.dc === 'rev') warnings.push(`${label(id)}: ต่อสายแผงโซล่าเซลล์ ${label(x.panel)} สลับขั้ว + − — อินเวอร์เตอร์ไม่ยอมทำงาน (ของจริงอาจทำให้อินเวอร์เตอร์เสียหาย) ต้องต่อ + เข้า PV+ และ − เข้า PV−`);
+    if (x.dc === 'short') warnings.push(`${label(id)}: สายแผงลัดวงจร (ขั้ว + กับ − ต่อถึงกัน ลัดวงจรฝั่ง DC) — อินเวอร์เตอร์ไม่ทำงาน · สาย + ต้องเข้า PV+ และสาย − เข้า PV− อย่างละเส้น`);
+    if (x.dc === 'mix') warnings.push(`${label(id)}: สายฝั่ง DC (PV+ / PV−) ไปต่อกับขั้วไฟ AC — ห้ามต่อสายแผงปนกับวงจรไฟบ้าน`);
+    if (x.dc === 'none') notes.push(`${label(id)}: ยังไม่ได้ต่อสายจากแผงโซล่าเซลล์เข้าขั้ว PV+ PV− จึงไม่มีไฟจากแผงให้จ่าย`);
+  }
+  for (const [id, x] of Object.entries(links.panel)) {
+    if (x.inv) continue;
+    if (x.dc === 'short') warnings.push(`${label(id)}: ขั้ว + กับ − ของแผงต่อถึงกัน (ลัดวงจรฝั่ง DC)`);
+    else if (x.dc === 'mix') warnings.push(`${label(id)}: สายจากแผงโซล่าเซลล์ไปต่อกับขั้วไฟ AC — สายแผงต้องเข้าขั้ว PV+ PV− ของอินเวอร์เตอร์เท่านั้น`);
+    else if (!Object.keys(links.inv).length) notes.push(`${label(id)}: ยังไม่มีอินเวอร์เตอร์ให้ต่อแผง`);
+  }
+}
 
 /**
  * แหล่งจ่ายจากอินเวอร์เตอร์สำหรับการคำนวณหนึ่งรอบ (เรียกจาก analyze ใน solver.js)
@@ -34,6 +98,7 @@ export function pvSources({ circuit, states, meter, pv, gridOk, graph, key }) {
   const invs = circuit.comps.filter(isInverter);
   if (!invs.length) return out;
   const g = graph();
+  const dcl = pvDcLinks(circuit, g, key);
   const rL = meter && gridOk ? g.dsu.find(key(meter.id, 'L_out')) : null;
   const rN = meter && gridOk ? g.dsu.find(key(meter.id, 'N_out')) : null;
   for (const c of invs) {
@@ -42,8 +107,11 @@ export function pvSources({ circuit, states, meter, pv, gridOk, graph, key }) {
     const sees = rL !== null && rL !== rN && g.dsu.find(kL) === rL && g.dsu.find(kN) === rN;
     // ขั้ว L/N ของอินเวอร์เตอร์ต่อถึงมิเตอร์แบบสลับขั้ว (มีไฟ แต่ L/N กลับกัน)
     const swapped = rL !== null && rL !== rN && g.dsu.find(kL) === rN && g.dsu.find(kN) === rL;
-    const info = { kw: invKW(c), Pmax, sees, swapped, status: 'stop', P: 0, I: 0, dc: P > 0 };
-    if (P <= 0) info.status = 'nosun';
+    const link = dcl.inv[c.id], dcOk = link.dc === 'ok';
+    const info = { kw: invKW(c), Pmax, sees, swapped, status: 'stop', P: 0, I: 0, dc: dcOk && P > 0, dcLink: link.dc, panel: link.panel };
+    // ต้องต่อสายแผงถูกขั้วก่อน อินเวอร์เตอร์จึงมีไฟ DC ให้แปลง (ไม่จ่ายทั้งต่อกับการไฟฟ้า และกรณีกันไฟย้อนเสีย)
+    if (!dcOk) info.status = 'pv-' + link.dc;
+    else if (P <= 0) info.status = 'nosun';
     else if (sees && pv.wait?.has(c.id)) info.status = 'wait';
     else if (sees) {
       info.status = 'grid'; info.P = P; info.I = P / V_NOMINAL;
@@ -95,7 +163,7 @@ export function pvSummary(circuit, res, pv, netI) {
     if (info.status === 'island' && info.feeds > 1) res.warnings.push(`อันตราย: ${c.label} ระบบกันไฟย้อนเสีย — ไฟการไฟฟ้าหายแล้วยังจ่ายไฟ 220 V ต่อ วงจรในบ้านยังมีไฟแม้ปิดเมน ต้องปิดเบรกเกอร์ของอินเวอร์เตอร์ก่อนทำงาน`);
     if (info.status === 'overload') res.warnings.push(`${c.label}: ระบบกันไฟย้อนเสียและจ่ายไฟเอง แต่โหลดมากกว่ากำลังที่ผลิตได้ จึงหยุดจ่าย`);
     if (info.swapped) res.warnings.push(`${c.label}: ต่อขั้ว L/N ของอินเวอร์เตอร์สลับกัน — อินเวอร์เตอร์ไม่ยอมจ่ายไฟ`);
-    if (info.dc) res.notes.push(`${c.label}: ฝั่ง DC จากแผงโซล่าเซลล์ยังมีไฟตลอดที่มีแดด แม้ปิดเบรกเกอร์ฝั่ง AC แล้ว (โปรแกรมนี้ไม่จำลองฝั่ง DC)`);
+    if (info.dc) res.notes.push(`${c.label}: สายจากแผงโซล่าเซลล์ (ฝั่ง DC) ยังมีไฟตลอดที่มีแดด แม้ปิดเบรกเกอร์ฝั่ง AC แล้ว (โปรแกรมนี้ไม่คิดแรงดันฝั่ง DC)`);
   }
   return sum;
 }

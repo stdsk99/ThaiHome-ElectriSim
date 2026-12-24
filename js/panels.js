@@ -174,7 +174,7 @@ function wirePanel(el, store, w, sim, act) {
       ${st.live ? '<span class="badge live">มีไฟ (L)</span>' : st.neutral ? '<span class="badge">นิวทรัล</span>' : '<span class="badge off">ไม่มีไฟ</span>'}
       ${st.I > 0 ? `<span class="badge ${st.heat === 'hot' ? 'warn' : 'ok'}">${fmtA(st.I)} A</span>` : ''}</div>
     <div class="note">จาก ${esc(a?.label)} · ${esc(ta?.label)} → ${esc(b?.label)} · ${esc(tb?.label)}</div>
-    ${field('ชนิด / สี', `<select data-w="type">${Object.entries(WIRE_TYPES).map(([k, v]) => `<option value="${k}" ${k === w.props.type ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
+    ${field('ชนิด / สี', `<select data-w="type">${Object.entries(WIRE_TYPES).filter(([k, v]) => !v.dc || store.doc.mode === 'solar' || k === w.props.type).map(([k, v]) => `<option value="${k}" ${k === w.props.type ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
     ${field('ขนาดสาย (mm²)', `<select data-w="size">${WIRE_SIZES.map((v) => `<option value="${v}" ${Number(w.props.size) === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
     ${field('ความยาวสาย (m)', `<input data-w="length" type="number" min="0.1" max="500" step="0.5" value="${esc(w.props.length)}">`)}
     ${hidden ? '<div class="note">ด่านหาจุดเสีย: สภาพฉนวนและสายขาดในถูกซ่อนไว้ ใช้เครื่องมือวัดหาเอง แล้วกด "ชี้จุดเสีย" ที่แผงโจทย์</div>' : `${field('ฉนวนสาย (ใช้ตั้งโจทย์)', `<select data-w="insul">${[[0, 'ปกติ (วัดได้ > 200 MΩ)'], [0.5, 'เสื่อม (0.5 MΩ)'], [0.05, 'เสื่อมมาก (0.05 MΩ)']].map(([v, l]) => `<option value="${v}" ${(Number(w.props.insul) || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
