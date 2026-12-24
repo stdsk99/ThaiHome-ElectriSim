@@ -583,3 +583,25 @@ body.touch-ui .power-badge { top: 64px; }
 .tut-ring circle { fill: rgba(249,115,22,.18); stroke: #f97316; animation: tutRing 1s ease-in-out infinite; }
 @keyframes tutRing { 50% { opacity: .35; } }
 .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(.9); } /* ปุ่มหลักตอนชี้เมาส์: ตัวอักษรขาวยังอ่านได้ */
+
+/* ---------- โหมดโซล่าเซลล์ (24 ธ.ค.) ---------- */
+.t-inverter { background: #f5a623; }
+.inverter { fill: #f4f6f8; }
+.pv-cell { fill: #1d3f6e; stroke: #8fb3e0; stroke-width: 1; }
+.pv-dc-line { stroke: #e67e22; stroke-width: 2; stroke-dasharray: 3 2; }
+.pv-led { stroke: #333; stroke-width: 1; }
+.pv-led-ok { fill: #2ecc71; } .pv-led-wait { fill: #f39c12; } .pv-led-bad { fill: #e74c3c; } .pv-led-off { fill: #95a5a6; }
+.lcd.pv-lcd-bad { fill: #3a1414; } .lcd.pv-lcd-wait { fill: #2e2410; }
+.lcd.lcd-sell { fill: #10283a; }
+#board text.pv-dc-on { fill: #d35400; font-weight: 700; }
+#board text.pv-sell-txt { fill: #1e6fd9; } #board text.pv-buy-txt { fill: #8b4513; }
+.pv-box { border: 1px solid var(--line, #d0d7de); border-radius: 8px; padding: 8px; margin: 8px 0; background: #fffaf0; }
+.pv-box label.pv-sun { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.pv-box label.pv-sun input { flex: 1; min-width: 80px; }
+.pv-read { margin-top: 6px; font-size: 13px; line-height: 1.5; }
+.pv-read .pv-net { font-weight: 700; }
+.pv-read .pv-net.sell { color: #1e6fd9; } .pv-read .pv-net.buy { color: #8b4513; } .pv-read .pv-net.down { color: #c0392b; }
+.pv-try summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.pv-try ol { margin: 6px 0 0; padding-left: 20px; font-size: 13px; }
+.pv-try li { margin-bottom: 4px; }
+.btn.pv-grid-down { background: #c0392b; color: #fff; border-color: #c0392b; }

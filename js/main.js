@@ -10,6 +10,7 @@ import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
 import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Upgrade, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER, LV9_LEVELS, LV9_PARTS, lv9Level } from './levels.js';
 import { explainTester, explainVolt, explainOhm, TUT_STEPS, tutAdvance, tutNeed } from './lv9help.js';
 import { renderLoadSchedule } from './loadschedule.js';
+import { PV_RECONNECT_S, docSun, SOLAR_NOTE, isInverter } from './solar.js';
 
 const $ = (s) => document.querySelector(s);
 const store = new Store(emptyDoc());
@@ -37,6 +38,10 @@ const overlayLayer = $('#layer-overlay');
 // motion: เซนเซอร์จับความเคลื่อนไหวที่กำลังตรวจพบคน (id → วินาทีที่เหลือ) ไม่บันทึกในไฟล์ เปิดใหม่ = ไม่มีคน
 // hl: วงจรที่เน้นบนกระดาน (ด่าน 9 แตะข้อในใบแจ้งซ่อม) · tut: สิ่งที่ทำแล้วในโหมดสอน (ไม่บันทึกในไฟล์)
 const ui = { fault: null, usedModules: (c) => store.usedModules(c), heat: {}, mission: null, powered: false, motion: new Map(), hl: null, hlSet: null, tut: {} };
+// โหมดโซล่าเซลล์ (ไม่บันทึกในไฟล์): gridDown = ปุ่ม "ไฟการไฟฟ้าดับ" · wait = อินเวอร์เตอร์ที่กำลังนับถอยหลังก่อนต่อกลับ (id → วินาที)
+// seen = อินเวอร์เตอร์ที่เห็นไฟการไฟฟ้าในการคำนวณครั้งก่อน (เพิ่งเห็นไฟ = เริ่มนับถอยหลัง)
+ui.pv = { gridDown: false, wait: new Map(), seen: new Set() };
+function resetPV() { ui.pv.gridDown = false; ui.pv.wait.clear(); ui.pv.seen.clear(); }
 let sim = null;
 let tab = 'board';
 let faultTimer = null;
@@ -45,7 +50,16 @@ const log = [];
 // ---------- จำลองไฟฟ้า ----------
 function simulate() {
   for (const id of [...ui.motion.keys()]) if (!store.comp(id)) ui.motion.delete(id);
-  sim = solve(store.doc, { deferThermal: true, dead: !ui.powered, motion: new Set(ui.motion.keys()) });
+  const base = { deferThermal: true, dead: !ui.powered, motion: new Set(ui.motion.keys()) };
+  if (store.doc.mode === 'solar') {
+    // โหมดโซล่าเซลล์เท่านั้น: ส่งแสงแดด ไฟการไฟฟ้าดับ และอินเวอร์เตอร์ที่รอต่อกลับ ให้แกนจำลอง
+    const run = () => solve(store.doc, { ...base, solar: { sun: docSun(store.doc), gridDown: ui.pv.gridDown, wait: new Set(ui.pv.wait.keys()) } });
+    sim = run();
+    if (pvTrack(sim)) sim = run(); // เพิ่งเห็นไฟการไฟฟ้า: เริ่มนับถอยหลังก่อนจ่าย แล้วคำนวณใหม่
+  } else {
+    if (ui.pv.wait.size || ui.pv.seen.size) resetPV();
+    sim = solve(store.doc, base);
+  }
   sim.warnings.unshift(...store.layoutWarnings());
   for (const id of Object.keys(ui.heat)) if (!store.comp(id)) delete ui.heat[id];
   for (const id of changedStates(store.doc, sim)) store.comp(id).state = sim.states[id];
@@ -66,6 +80,33 @@ function simulate() {
     faultTimer = setTimeout(() => { ui.fault = null; refresh({ solve: false, save: false }); }, 6000);
   }
 }
+
+// อินเวอร์เตอร์ที่เพิ่งเห็นไฟการไฟฟ้า (เปิดเมน ไฟกลับมา สับเบรกเกอร์ขึ้น จ่ายไฟ) ต้องรอ PV_RECONNECT_S วินาทีก่อนจ่าย
+// คืน true ถ้ามีตัวที่เริ่มนับใหม่ (ต้องคำนวณอีกรอบ)
+function pvTrack(res) {
+  let added = false;
+  const seen = new Set();
+  for (const c of store.doc.comps.filter(isInverter)) {
+    const pv = res.comps[c.id]?.pv;
+    if (pv?.sees) {
+      seen.add(c.id);
+      if (!ui.pv.seen.has(c.id) && !ui.pv.wait.has(c.id)) { ui.pv.wait.set(c.id, PV_RECONNECT_S); added = true; }
+    } else ui.pv.wait.delete(c.id);
+  }
+  ui.pv.seen = seen;
+  return added;
+}
+function tickPV(dt) {
+  if (!ui.pv.wait.size) return;
+  let done = false;
+  for (const [id, t] of ui.pv.wait) {
+    const left = t - dt;
+    if (left <= 0 || !store.comp(id)) { ui.pv.wait.delete(id); done = true; } else ui.pv.wait.set(id, left);
+  }
+  if (done) { refresh({ save: false }); const c = [...store.doc.comps].find((x) => isInverter(x) && sim?.comps[x.id]?.pv?.status === 'grid'); if (c) addLog(`${c.label} ต่อกลับเข้าระบบแล้ว เริ่มจ่ายไฟ`); }
+  else { renderBoard(layers, store, sim, ui); pvReadout(); }
+}
+setInterval(() => tickPV(0.25), 250);
 
 // ---------- ปุ่มเริ่ม/หยุดจ่ายไฟ ----------
 // หยุด: ไม่คำนวณกระแส (หลอดดับ พัดลมหยุด ไม่มีทริป) แต่ยังสับเบรกเกอร์/สวิตช์ ปรับดิมเมอร์ วัดฉนวน/ดินได้
@@ -286,6 +327,14 @@ function updateProbe() {
 // ---------- วาดทุกส่วนใหม่ ----------
 function refresh(opts = {}) {
   if (opts.solve !== false) simulate();
+  const solarMode = store.doc.mode === 'solar';
+  ui.solar = solarMode; ui.pvSun = solarMode ? docSun(store.doc) / 100 : 0;
+  ui.pvSum = solarMode ? sim?.pv || null : null; ui.pvWait = ui.pv.wait;
+  if (ui.palSolar !== solarMode) { // แถบอุปกรณ์: อินเวอร์เตอร์แสดงเฉพาะโหมดโซล่าเซลล์
+    ui.palSolar = solarMode;
+    buildPalette($('#palette'), pickPalette, { solar: solarMode });
+    document.body.classList.toggle('solar-mode', solarMode);
+  }
   ui.hideFaults = store.doc.mode === 'lv9'; // ด่านหาจุดเสีย: ไม่วงขั้วที่หลวมในกล่องพักสาย
   ui.hlSet = hlSetOf(ui.hl);
   applyView();
@@ -485,7 +534,10 @@ const editor = new Editor(svg, store, {
   cursor: (p) => { $('#coords').textContent = `x ${p[0] / 20} · y ${p[1] / 20}`; },
 });
 
-buildPalette($('#palette'), (type, preset) => { editor.startPlace(type, preset); if (panels.drawer()) panels.close(); });
+function pickPalette(type, preset) { editor.startPlace(type, preset); if (panels.drawer()) panels.close(); }
+ui.palSolar = store.doc.mode === 'solar';
+buildPalette($('#palette'), pickPalette, { solar: ui.palSolar });
+document.body.classList.toggle('solar-mode', ui.palSolar);
 
 // ---------- พับ/เปิดแผงซ้าย-ขวา (จอแคบหรือจอสัมผัส) ----------
 // จอ 800 px ขึ้นไป: แผงอยู่ข้างกระดาน กดพับแล้วกระดานกว้างขึ้น (จำค่าไว้ในเบราว์เซอร์เครื่องนี้)
@@ -532,7 +584,7 @@ panels.mq.addEventListener?.('change', () => { panels.close(); });
 // ---------- แถบเครื่องมือ ----------
 $('#btn-new').addEventListener('click', () => {
   if (!confirm('เริ่มกระดานใหม่? งานบนกระดานตอนนี้จะหายไป (Export เก็บไว้ก่อนได้)')) return;
-  newSandbox(store); editor.cancel(); ui.mission = null; ui.motion.clear(); setPower(false, { quiet: true }); modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่ (ยังไม่จ่ายไฟ)');
+  newSandbox(store); editor.cancel(); ui.mission = null; ui.motion.clear(); resetPV(); setPower(false, { quiet: true }); modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่ (ยังไม่จ่ายไฟ)');
 });
 $('#btn-power').addEventListener('click', (e) => { e.currentTarget.blur(); setPower(!ui.powered); });
 $('#btn-export').addEventListener('click', () => { exportJSON(store); status('ดาวน์โหลดไฟล์ .json แล้ว'); });
@@ -542,7 +594,7 @@ $('#file-import').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     const doc = await importJSON(f);
-    store.replaceDoc(doc); migrateDoc(); editor.cancel(); ui.mission = null; ui.motion.clear(); setPower(false, { quiet: true }); modeSel.value = modeById(store.doc.mode).id; fitView(); refresh();
+    store.replaceDoc(doc); migrateDoc(); editor.cancel(); ui.mission = null; ui.motion.clear(); resetPV(); setPower(false, { quiet: true }); modeSel.value = modeById(store.doc.mode).id; fitView(); refresh();
     addLog(`นำเข้าไฟล์ ${f.name} (ยังไม่จ่ายไฟ)`); status('นำเข้าไฟล์เรียบร้อย — กด "▶ จ่ายไฟ" (P) เมื่อพร้อมทดสอบ');
   } catch (err) { toast('นำเข้าไม่ได้: ' + err.message, 'danger'); }
 });
@@ -573,10 +625,11 @@ modeSel.addEventListener('change', () => {
 function startMode(id, opts = {}) {
   setupMode(store, id, opts);
   modeSel.value = modeById(id).id;
-  editor.cancel(); ui.mission = null; ui.motion.clear(); ui.hl = null; ui.tut = {}; setPower(false, { quiet: true });
+  editor.cancel(); ui.mission = null; ui.motion.clear(); ui.hl = null; ui.tut = {}; resetPV(); setPower(false, { quiet: true });
   fitView(); refresh();
   addLog(`เริ่ม ${modeById(id).name} (ยังไม่จ่ายไฟ)`);
   status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)'
+    : id === 'solar' ? (opts.answer ? 'นี่คือเฉลยที่ต่อสายครบแล้ว — กด "▶ จ่ายไฟ" (P) แล้วลองเลื่อนแสงแดดที่แผงด้านขวา' : 'วางอุปกรณ์ไว้ให้แล้ว เดินสายให้ครบ แล้วกด "▶ จ่ายไฟ" (P) · ดูวิธีที่แผงด้านขวา')
     : id === 'lv9' ? 'อ่านใบแจ้งซ่อมที่แผงด้านขวา แล้วใช้ไขควงหรือมัลติมิเตอร์หาจุดเสีย · ครั้งแรกลองกดปุ่ม "โหมดสอน"'
       : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
 }
@@ -585,8 +638,10 @@ function startMode(id, opts = {}) {
 function renderMission() {
   const el = $('#mission');
   const mode = modeById(store.doc.mode);
-  if (mode.id === 'sandbox') { el.hidden = true; panels.label(); return; }
+  if (mode.id === 'sandbox') { el.hidden = true; delete el.dataset.pv; panels.label(); return; }
   el.hidden = false; panels.label();
+  if (mode.id === 'solar') return renderSolarPanel(el, mode);
+  delete el.dataset.pv;
   const m = ui.mission?.mode === mode.id ? ui.mission : null;
   const pass = m && m.results.length && m.results.every((r) => r.ok);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -621,6 +676,60 @@ function renderMission() {
     $('#lv9-hint').onclick = (e) => { e.currentTarget.blur(); askHint(); };
     $('#lv9-point').onclick = (e) => { e.currentTarget.blur(); if (editor.mode === 'probe' && editor.probe?.kind === 'point') editor.cancel(); else editor.startProbe('point'); };
   }
+}
+
+// ---------- แผงโหมดโซล่าเซลล์ (โหมดอิสระ ไม่มีปุ่มตรวจคำตอบ) ----------
+// สร้างครั้งเดียว แล้วอัปเดตเฉพาะตัวเลข (กันแถบเลื่อนหลุดขณะลาก)
+function renderSolarPanel(el, mode) {
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  if (el.dataset.pv !== '1') {
+    el.dataset.pv = '1';
+    el.innerHTML = `<div class="panel-title">โจทย์</div><div class="mission-body">
+      <div class="mission-name">${esc(mode.name)}</div>
+      <ol class="brief">${mode.brief.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>
+      <div class="pv-box">
+        <label class="pv-sun" title="แสงแดดที่ตกบนแผง (0% = กลางคืน)">☀ แสงแดด <input type="range" id="pv-sun" min="0" max="100" step="5"> <b id="pv-sun-txt"></b></label>
+        <div class="btn-row"><button class="btn" id="pv-grid"></button></div>
+        <div class="pv-read" id="pv-read"></div>
+      </div>
+      <details class="pv-try" open><summary>ลองทำ 4 อย่าง</summary><ol>
+        <li>เลื่อนแสงแดดขึ้นช้า ๆ ดูมิเตอร์เปลี่ยนจาก "ซื้อไฟ" เป็น "ขายคืน"</li>
+        <li>ตั้งแสงแดด 70% แล้วสับ C3 (แอร์) ลง ดูมิเตอร์ขายไฟคืน จากนั้นสับขึ้นเพื่อเปิดแอร์ ดูมิเตอร์กลับมาซื้อไฟ</li>
+        <li>กด "ทำให้ไฟการไฟฟ้าดับ" อินเวอร์เตอร์หยุดทันทีแม้มีแดด · กดให้ไฟกลับมา แล้วดูอินเวอร์เตอร์นับถอยหลัง ${PV_RECONNECT_S} วินาทีก่อนจ่าย</li>
+        <li>สับเมน MB1 ลง แล้วใช้ไขควงเช็คไฟ (T) แตะขั้ว L ของเต้ารับ P1 · จากนั้นตั้ง "ระบบกันไฟย้อน" ของ INV1 เป็น "เสีย" แล้วแตะซ้ำ ไขควงจะติด จึงต้องสับ C4 ของอินเวอร์เตอร์ลงด้วยทุกครั้งก่อนทำงาน</li>
+      </ol></details>
+      <div class="btn-row"><button class="btn" id="pv-answer">ดูเฉลย</button><button class="btn" id="btn-restart">เริ่มใหม่</button></div>
+      <div class="note small-note">${esc(SOLAR_NOTE)}</div>
+    </div>`;
+    $('#pv-sun').addEventListener('input', (e) => { store.doc.sun = Number(e.target.value); refresh(); });
+    $('#pv-sun').addEventListener('change', (e) => e.currentTarget.blur());
+    $('#pv-grid').onclick = (e) => {
+      e.currentTarget.blur();
+      ui.pv.gridDown = !ui.pv.gridDown;
+      addLog(ui.pv.gridDown ? 'จำลองไฟการไฟฟ้าดับ' : 'ไฟการไฟฟ้ากลับมาแล้ว', ui.pv.gridDown ? 'warn' : '');
+      refresh({ save: false });
+    };
+    $('#pv-answer').onclick = () => { if (confirm('ดูเฉลย? โปรแกรมจะโหลดบ้านที่ต่อสายครบแล้ว งานบนกระดานตอนนี้จะถูกแทนที่ (กด "ส่งออก" เก็บไว้ก่อนได้)')) startMode('solar', { answer: true }); };
+    $('#btn-restart').onclick = () => { if (confirm('เริ่มใหม่? กระดานจะกลับเป็นอุปกรณ์ที่ยังไม่เดินสาย งานที่ทำไว้จะหายไป')) startMode('solar'); };
+  }
+  const sun = docSun(store.doc), inp = $('#pv-sun');
+  if (document.activeElement !== inp) inp.value = String(sun);
+  $('#pv-sun-txt').textContent = sun + '%';
+  const gb = $('#pv-grid');
+  gb.textContent = ui.pv.gridDown ? '↺ ให้ไฟการไฟฟ้ากลับมา' : '⚡ ทำให้ไฟการไฟฟ้าดับ';
+  gb.classList.toggle('pv-grid-down', ui.pv.gridDown);
+  pvReadout();
+}
+function pvReadout() {
+  const el = $('#pv-read'); if (!el || store.doc.mode !== 'solar') return;
+  const kw = (w) => (w / 1000).toFixed(2) + ' kW';
+  const pv = sim?.pv;
+  if (!ui.powered) { el.innerHTML = 'ยังไม่จ่ายไฟ — กด "▶ จ่ายไฟ" (P) เพื่อดูการผลิตและซื้อ/ขายไฟ'; return; }
+  if (!pv) { el.innerHTML = 'ยังไม่มีอินเวอร์เตอร์บนกระดาน — วางจากแถบอุปกรณ์ กลุ่ม "โซล่าเซลล์"'; return; }
+  const waits = [...ui.pv.wait.entries()].map(([id, t]) => `${store.comp(id)?.label || id} รอต่อกลับอีก ${Math.ceil(t)} วินาที`);
+  const net = pv.gridDown ? '<span class="pv-net down">ไฟการไฟฟ้าดับ — มิเตอร์ไม่มีไฟ</span>'
+    : pv.sell > 0 ? `<span class="pv-net sell">ขายไฟคืน ${kw(pv.sell)}</span>` : pv.buy > 0 ? `<span class="pv-net buy">ซื้อไฟ ${kw(pv.buy)}</span>` : '<span class="pv-net">ไม่ซื้อไม่ขาย</span>';
+  el.innerHTML = `ผลิตจากโซล่า <b>${kw(pv.gen)}</b> · ใช้ในบ้าน <b>${kw(pv.use)}</b><br>มิเตอร์: ${net}${waits.length ? `<br><small>${waits.join(' · ')}</small>` : ''}`;
 }
 
 // ด่าน 9: ใบแจ้งซ่อม ตัวนับ ปุ่มชี้จุดเสีย/ขอคำใบ้ ขั้นตอนแนะนำ และเลขโจทย์

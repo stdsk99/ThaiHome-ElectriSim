@@ -7,9 +7,11 @@ const fmtA = (I) => (I >= 10 ? I.toFixed(1) : I.toFixed(2));
 const TRIP_TXT = { short: 'ลัดวงจร', magnetic: 'กระแสสูงทันที', overload: 'ใช้ไฟเกิน/ความร้อน', leak: 'ไฟรั่ว' };
 
 // ---------- Palette ----------
-export function buildPalette(el, onPick) {
+// opts.solar = true: แสดงอุปกรณ์ของโหมดโซล่าเซลล์ด้วย (โหมดอื่นซ่อน) · เรียกซ้ำได้เมื่อเปลี่ยนโหมด
+export function buildPalette(el, onPick, opts = {}) {
   const groups = {};
   PALETTE.forEach((item, i) => {
+    if (item.solar && !opts.solar) return;
     const g = DEFS[item.type].group;
     (groups[g] ||= []).push({ item, i });
   });
@@ -26,11 +28,11 @@ export function buildPalette(el, onPick) {
       }).join('')}
     </div>`;
   }).join('');
-  el.addEventListener('click', (e) => {
+  el.onclick = (e) => {
     const b = e.target.closest('.pal-item'); if (!b) return;
     const item = PALETTE[Number(b.dataset.i)];
     onPick(item.type, item.preset || {});
-  });
+  };
 }
 
 // ---------- Properties ----------
@@ -52,6 +54,15 @@ function inputFor(k, spec, value) {
   return `<input data-prop="${k}" type="number" min="${spec.min ?? ''}" max="${spec.max ?? ''}" step="${spec.step ?? 'any'}" value="${esc(value)}">`;
 }
 
+// โหมดโซล่าเซลล์: สถานะอินเวอร์เตอร์
+const PV_BADGE = (pv) => !pv ? '<span class="badge off">ไม่ทำงาน (ใช้ได้ในโหมดโซล่าเซลล์ ตอนจ่ายไฟ)</span>'
+  : pv.status === 'grid' ? `<span class="badge ok">จ่ายไฟ ${(pv.P / 1000).toFixed(2)} kW</span>`
+  : pv.status === 'wait' ? '<span class="badge warn">รอต่อกลับ (นับถอยหลัง)</span>'
+  : pv.status === 'island' ? '<span class="badge warn">ไฟย้อน! ระบบกันไฟย้อนเสีย</span>'
+  : pv.status === 'nosun' ? '<span class="badge off">ไม่มีแดด</span>'
+  : pv.swapped ? '<span class="badge warn">ต่อ L/N สลับ</span>'
+  : '<span class="badge off">หยุดจ่าย (ไม่เห็นไฟการไฟฟ้า)</span>';
+
 function compPanel(el, store, c, sim, act) {
   const def = DEFS[c.type];
   const info = sim?.comps[c.id] || {};
@@ -64,6 +75,7 @@ function compPanel(el, store, c, sim, act) {
   if (def.dimmer) status = info.factor > 0 ? `<span class="badge ok">${Math.round(info.factor * 100)}%</span>` : '<span class="badge off">ปิด</span>';
   if (c.type === 'jbox') { const j = info.joint; status = j?.heat === 'hot' ? '<span class="badge warn">จุดต่อร้อนอันตราย</span>' : j?.heat === 'warm' ? '<span class="badge warn">จุดต่อเริ่มร้อน</span>' : ''; }
   if (c.type === 'meter') status = s.blown ? '<span class="badge warn">ฟิวส์การไฟฟ้าขาด</span>' : sim?.hasSource ? '<span class="badge ok">จ่ายไฟ</span>' : '';
+  if (def.inverter) status = PV_BADGE(info.pv);
   if (def.loads({ ...c, state: s }).length || def.faults) status += info.on ? ` <span class="badge ok">ทำงาน ${fmtA(info.I)} A</span>` : ' <span class="badge off">ไม่ได้รับไฟ</span>';
 
   const hideK = store.doc.mode === 'lv9' && c.type === 'jbox' ? ['loose', 'looseLevel'] : []; // ด่านหาจุดเสีย: ซ่อนค่าตั้งโจทย์

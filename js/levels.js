@@ -4,6 +4,7 @@
 // ไฟล์นี้ไม่ใช้ window/document จึงรัน Unit Test ใน Node.js ได้
 import { emptyDoc } from './model.js';
 import { DEFS, CU, termWorld, cuWidth, cuHeight, cuBarCount, INSUL_PASS_MOHM } from './catalog.js';
+import { SUN_DEFAULT } from './solar.js';
 import { solve, circuitsOf, isConnected, probeVoltage, insulationTest, key, TRUE_EARTH } from './solver.js';
 
 export const MODES = [
@@ -89,6 +90,16 @@ export const MODES = [
       'หาครบแล้วกด "ตรวจคำตอบ" · ครูใส่ "เลขโจทย์" เดียวกันให้ทั้งห้องได้',
     ],
   },
+  {
+    // โหมดอิสระ ไม่มีปุ่มตรวจคำตอบ · การคำนวณโซล่าอยู่ใน solar.js (ทำงานเฉพาะโหมดนี้)
+    id: 'solar', name: 'โหมดโซล่าเซลล์ (อิสระ)', ready: true, free: true,
+    brief: [
+      'วางอุปกรณ์ไว้ให้แล้ว ยังไม่ได้เดินสาย: เดินสายมิเตอร์ → เมน, สาย N ออกของเมน → บาร์ N, จุด N-G และบาร์ G → หลักดิน',
+      'ต่อหลอดไฟ H1 (ผ่านสวิตช์ S1) เต้ารับ P1 และแอร์ AC1 เข้าลูกย่อย C1 C2 C3',
+      'ต่ออินเวอร์เตอร์ INV1 (ฝั่ง AC: L N G) เข้าลูกย่อยของมันเอง C4 และบาร์ N/G',
+      'กด "▶ จ่ายไฟ" แล้วดูมิเตอร์ว่ากำลังซื้อไฟหรือขายไฟคืน · ติดตรงไหน กด "ดูเฉลย"',
+    ],
+  },
 ];
 export const modeById = (id) => MODES.find((m) => m.id === id) || MODES[0];
 
@@ -151,7 +162,7 @@ export function setupMode(store, id, opts = {}) {
   if (mode.id === 'sandbox') return newSandbox(store);
   store.replaceDoc(emptyDoc(mode.name, mode.id));
   SETUPS[mode.id](store, opts);
-  store.view = { x: 20, y: 10, zoom: mode.id === 'lv5' ? 0.45 : mode.id === 'lv9' ? 0.6 : 0.8 };
+  store.view = { x: 20, y: 10, zoom: mode.id === 'lv5' ? 0.45 : mode.id === 'lv9' || mode.id === 'solar' ? 0.6 : 0.8 };
 }
 
 const SETUPS = {
@@ -219,6 +230,7 @@ const SETUPS = {
   },
   // level: 1 ง่าย / 2 ปานกลาง / 3 ยาก (ไม่ใส่ = 1) · level: null = แบบเดิมสุ่ม 2–3 จุด (โจทย์ที่บันทึกก่อนมีระดับ) · tutorial = โหมดสอน
   lv9(store, opts) { buildFaultHouse(store, opts.seed, { level: 'level' in opts ? opts.level : 1, tutorial: !!opts.tutorial }); },
+  solar(store, opts) { buildSolarHouse(store, { wired: !!opts.answer }); },
   lv8(store) {
     const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
     const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'พัดลมเพดาน' }); b.seat(c1, cu, 2);
@@ -319,6 +331,48 @@ export const LV9_CIRCUITS = { light: 'วงจรแสงสว่าง (C1 �
 // งานตรวจก่อนส่งมอบที่อยู่ในใบแจ้งซ่อมทุกโจทย์ (สายดินขาด/ฉนวนเสื่อมไม่มีอาการให้เห็น จึงอยู่ในข้อนี้)
 export const LV9_HANDOVER = 'ก่อนส่งมอบบ้าน: ตรวจว่าเต้ารับและเครื่องใช้ที่มีขา G ต่อสายดินถึงตู้ครบ และวัดฉนวนทุกวงจรได้ไม่น้อยกว่า 1 MΩ';
 export function lv9Seed(v) { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 && n <= LV9_SEED_MAX ? n : null; }
+
+// ---------- โหมดโซล่าเซลล์: บ้าน 4 วงจร (ไฟ เต้ารับ แอร์ อินเวอร์เตอร์) ----------
+// wired = false: วางอุปกรณ์และเบรกเกอร์ในตู้ไว้ ยังไม่เดินสายเลย (ให้นักศึกษาเดินเอง)
+// wired = true : เฉลย ต่อสายครบทุกเส้น
+export function buildSolarHouse(store, { wired = false } = {}) {
+  store.doc.sun = SUN_DEFAULT;
+  const slots = 6;
+  const { b, cu, W } = buildBase(store, { slots, mainProps: { rating: 50 }, wired });
+  const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'แสงสว่าง' }, { label: 'C1' }); b.seat(c1, cu, 2);
+  const c2 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 16, curve: 'C', circuit: 'เต้ารับ' }, { label: 'C2' }); b.seat(c2, cu, 3);
+  const c3 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 16, curve: 'C', circuit: 'แอร์' }, { label: 'C3' }); b.seat(c3, cu, 4);
+  const c4 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 20, curve: 'C', circuit: 'โซล่าเซลล์' }, { label: 'C4' }); b.seat(c4, cu, 5);
+  const bottom = cu.y + cuHeight(slots), y0 = bottom + 260;
+  const s1 = b.add('switch1', cu.x + 80, y0, {}, { label: 'S1', state: { on: true } });
+  const h1 = b.add('lamp', cu.x + 80, y0 + 240, { watt: 18 }, { label: 'H1' });
+  const p1 = b.add('socket', cu.x + 340, y0 + 160, { plugW: 1000 }, { label: 'P1' });
+  const ac = b.add('load', cu.x + 620, y0 + 160, { kind: 'air', W: 1200, PF: 0.9 }, { label: 'AC1' });
+  const inv = b.add('inverter', cu.x + 920, y0 + 160, { kw: 3 }, { label: 'INV1' });
+  if (!wired) return;
+  const lane = (i) => bottom + 50 + i * 60;
+  const nRoute = (nt, i, to, tt, props) => {
+    const nP = b.T(cu, nt), z = b.T(to, tt), x = cu.x - 20 - i * 12, y = lane(i) + 20;
+    return b.wire(cu, nt, to, tt, { type: 'N', ...props }, [[x, nP.y], [x, y], [z.x, y]]);
+  };
+  const gRoute = (gt, i, to, tt, props) => {
+    const gP = b.T(cu, gt), z = b.T(to, tt), x = cu.x + W + 40 + i * 12, yTop = cu.y - 20 - i * 12, y = lane(i) + 40;
+    return b.wire(cu, gt, to, tt, { type: 'G', ...props }, [[gP.x, yTop], [x, yTop], [x, y], [z.x, y]]);
+  };
+  const L15 = { size: 1.5, length: 15 }, L25 = { size: 2.5, length: 15 };
+  laneWire(b, c1, 'L_out', s1, 'L_in', lane(0), { type: 'L', ...L15 });
+  b.wire(s1, 'L_out', h1, 'L', { type: 'SWG', size: 1.5, length: 3 });
+  nRoute('N3', 0, h1, 'N', L15);
+  laneWire(b, c2, 'L_out', p1, 'L', lane(1), { type: 'L', ...L25 });
+  nRoute('N4', 1, p1, 'N', L25);
+  gRoute('G2', 1, p1, 'G', L25);
+  laneWire(b, c3, 'L_out', ac, 'L', lane(2), { type: 'L', ...L25 });
+  nRoute('N5', 2, ac, 'N', L25);
+  gRoute('G3', 2, ac, 'G', L25);
+  laneWire(b, c4, 'L_out', inv, 'L', lane(3), { type: 'L', ...L25 });
+  nRoute('N6', 3, inv, 'N', L25);
+  gRoute('G4', 3, inv, 'G', L25);
+}
 
 function buildFaultHouse(store, seedIn, o = {}) {
   const level = o.tutorial ? 1 : lv9Level(o.level);

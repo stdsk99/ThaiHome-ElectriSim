@@ -1,6 +1,7 @@
 // render.js — วาดกระดาน CAD ด้วย SVG (อุปกรณ์ สายไฟ ขั้วต่อ และสิ่งที่กำลังวาด)
 import { DEFS, WIRE_TYPES, CU, MOD, termWorld, rotatePt, LOAD_KINDS, cuSlots, cuWidth, cuHeight, cuBarCount, cuLayout, isPlugOn, busRating, dimFactor, JB_ROW_X0, jbTermX } from './catalog.js';
 import { key } from './solver.js';
+import { invKW } from './solar.js';
 import { orthoRoute, dedupe } from './wireedit.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -47,13 +48,19 @@ function dinBody(w, title, sub, c, opts = {}) {
 function drawShape(c, info, ui) {
   const def = DEFS[c.type], p = c.props, s = c.state || {};
   switch (c.type) {
-    case 'meter':
+    case 'meter': {
+      // โหมดโซล่าเซลล์ (ui.pvSum): มิเตอร์ 2 ทิศทาง บอกซื้อไฟ / ขายไฟคืน
+      const pv = ui?.pvSum, two = !!ui?.solar;
+      const lcd = !pv ? (two ? '0.00 kW' : 'kWh 0 0 1 2 3')
+        : pv.gridDown ? 'การไฟฟ้าไฟดับ' : pv.sell > 0 ? `ขายคืน ${(pv.sell / 1000).toFixed(2)} kW` : pv.buy > 0 ? `ซื้อไฟ ${(pv.buy / 1000).toFixed(2)} kW` : '0.00 kW';
+      const dir = !pv || pv.gridDown ? '' : pv.sell > 0 ? '<text x="0" y="16" class="small b pv-sell-txt">◀ ไฟออกไปการไฟฟ้า</text>' : pv.buy > 0 ? '<text x="0" y="16" class="small b pv-buy-txt">ไฟเข้าบ้าน ▶</text>' : '';
       return `<rect x="-60" y="-70" width="120" height="140" rx="10" class="body meter"/>
-        <rect x="-44" y="-52" width="88" height="34" rx="3" class="lcd"/>
-        <text x="0" y="-30" class="lcd-txt">kWh 0 0 1 2 3</text>
-        <circle cx="0" cy="10" r="16" class="dial"/><line x1="-14" y1="10" x2="14" y2="10" class="dial-line"/>
-        <text x="0" y="45" class="small b">มิเตอร์ 1 เฟส</text><text x="0" y="60" class="small">${esc(p.rating)}</text>
+        <rect x="-44" y="-52" width="88" height="34" rx="3" class="lcd${pv?.sell > 0 ? ' lcd-sell' : ''}"/>
+        <text x="0" y="-30" class="lcd-txt">${esc(lcd)}</text>
+        ${two ? dir : '<circle cx="0" cy="10" r="16" class="dial"/><line x1="-14" y1="10" x2="14" y2="10" class="dial-line"/>'}
+        <text x="0" y="45" class="small b">${two ? 'มิเตอร์ 2 ทิศทาง' : 'มิเตอร์ 1 เฟส'}</text><text x="0" y="60" class="small">${esc(p.rating)}</text>
         ${s.blown ? '<line x1="-56" y1="-66" x2="56" y2="66" class="blown"/><line x1="56" y1="-66" x2="-56" y2="66" class="blown"/><text x="0" y="-60" class="small blown-txt">ฟิวส์การไฟฟ้าขาด</text>' : ''}`;
+    }
     case 'earth_rod':
       return `<line x1="0" y1="-30" x2="0" y2="22" class="rod"/>
         <line x1="-24" y1="22" x2="24" y2="22" class="rod"/><line x1="-16" y1="30" x2="16" y2="30" class="rod"/><line x1="-8" y1="38" x2="8" y2="38" class="rod"/>
@@ -165,6 +172,23 @@ function drawShape(c, info, ui) {
         <g transform="scale(1.8)">${loadArt(p.kind, on)}</g>
         <text x="0" y="70" class="small load-cap ${on ? 'on-txt' : ''}">${cap}</text>
         ${faultBadge(s)}`;
+    }
+    case 'inverter': {
+      // อินเวอร์เตอร์ออนกริด (ฝั่ง AC) · ไฟสถานะ + จอ · แผงโซล่าเซลล์เป็นภาพประกอบ (ไม่เดินสาย DC)
+      const pv = info?.pv, sun = ui?.solar ? ui.pvSun || 0 : 0;
+      const left = ui?.pvWait?.get(c.id);
+      const st = !pv ? ['off', ui?.solar ? 'ยังไม่จ่ายไฟ' : 'ใช้ในโหมดโซล่า'] : pv.status === 'grid' ? ['ok', `จ่ายไฟ ${(pv.P / 1000).toFixed(2)} kW`]
+        : pv.status === 'wait' ? ['wait', `รอต่อกลับ ${Math.ceil(left ?? 0)} วิ`] : pv.status === 'island' ? ['bad', 'ไฟย้อน!']
+        : pv.status === 'nosun' ? ['off', 'ไม่มีแดด'] : pv.swapped ? ['bad', 'L/N สลับ'] : pv.status === 'overload' ? ['bad', 'เกินกำลัง หยุด'] : ['off', 'หยุดจ่าย'];
+      const cells = [0, 1, 2].map((i) => `<rect x="${-46 + i * 32}" y="72" width="28" height="18" class="pv-cell"/>`).join('');
+      return `<rect x="-70" y="-50" width="140" height="120" rx="8" class="body inverter"/>
+        <text x="0" y="-32" class="small b">อินเวอร์เตอร์ ${invKW(c)} kW</text>
+        <rect x="-52" y="-22" width="104" height="26" rx="3" class="lcd pv-lcd-${st[0]}"/>
+        <text x="0" y="-4" class="lcd-txt">${esc(st[1])}</text>
+        <circle cx="-44" cy="20" r="6" class="pv-led pv-led-${st[0]}"/><text x="-32" y="24" class="tiny" text-anchor="start">AC ออก (L N G)</text>
+        <text x="0" y="44" class="tiny ${sun > 0 ? 'pv-dc-on' : 'muted'}">${sun > 0 ? 'ฝั่ง DC จากแผง: มีไฟ' : 'ฝั่ง DC จากแผง: ไม่มีแดด'}</text>
+        <line x1="0" y1="70" x2="0" y2="72" class="pv-dc-line"/>${cells}
+        <text x="0" y="104" class="tiny muted">แผงโซล่าเซลล์ (แดด ${Math.round(sun * 100)}%)</text>`;
     }
     default: return `<rect x="-20" y="-20" width="40" height="40" class="body"/>`;
   }

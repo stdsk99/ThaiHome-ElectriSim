@@ -16,6 +16,7 @@ import {
   DEFAULT_WIRE, magMultiple, meterMaxA, CU, BUS_MAINS, isPlugOn, busRating, cuZone, cuFeedZone, hasRcdSlot,
   docClock, dimFactor, timedClosed, JOINT_WARM_W, JOINT_HOT_W,
 } from './catalog.js';
+import { pvSources, pvIslandCheck, pvSummary, isInverter } from './solar.js';
 
 export const key = (cid, tid) => cid + ':' + tid;
 export const TRUE_EARTH = '__TRUE_EARTH';
@@ -223,11 +224,16 @@ function buildElems(circuit, states, ctx = {}) {
 function analyze(circuit, states, meter, ctx = {}) {
   const { elems, add } = buildElems(circuit, states, ctx);
   const fixed = new Map();
+  // gridOk: การไฟฟ้าจ่ายไฟถึงมิเตอร์ (ctx.pv มีเฉพาะโหมดโซล่าเซลล์ — ปุ่ม "ไฟการไฟฟ้าดับ")
+  const gridOk = !!meter && !states[meter.id].blown && !ctx.pv?.gridDown;
   if (meter) {
     add(TE, key(meter.id, 'N_out'), R_SUPPLY_EARTH, { kind: 'tx' });
     fixed.set(key(meter.id, 'N_out'), 0);
-    if (!states[meter.id].blown) fixed.set(key(meter.id, 'L_out'), V_NOMINAL);
+    if (gridOk) fixed.set(key(meter.id, 'L_out'), V_NOMINAL);
   }
+  // โหมดโซล่าเซลล์: อินเวอร์เตอร์ (แหล่งจ่ายกระแส หรือแหล่งจ่ายแรงดันเมื่อระบบกันไฟย้อนเสีย) — ดู solar.js
+  const pv = ctx.pv ? pvSources({ circuit, states, meter, pv: ctx.pv, gridOk, graph: () => buildGraph(circuit, states, null, ctx), key }) : null;
+  if (pv) for (const [k, v] of pv.fix) fixed.set(k, v);
   // คิดเฉพาะจุดที่เชื่อมถึงแหล่งจ่าย (จุดที่ไม่ต่อกับอะไรเลยไม่มีค่าแรงดัน)
   const nbr = new Map();
   for (const e of elems) {
@@ -249,6 +255,7 @@ function analyze(circuit, states, meter, ctx = {}) {
     if (ia !== undefined) { A[ia][ia] += e.g; if (ib !== undefined) A[ia][ib] -= e.g; else b[ia] += e.g * fixed.get(e.b); }
     if (ib !== undefined) { A[ib][ib] += e.g; if (ia !== undefined) A[ib][ia] -= e.g; else b[ib] += e.g * fixed.get(e.a); }
   }
+  if (pv) for (const { k, I } of pv.inject) { const i = idx.get(k); if (i !== undefined) b[i] += I; }
   const x = n ? solveLinear(A, b) : [];
   const V = new Map(fixed);
   unknown.forEach((k, i) => V.set(k, x[i]));
@@ -270,11 +277,16 @@ function analyze(circuit, states, meter, ctx = {}) {
     return Math.abs((p['L_in>L_out'] || 0) + (p['N_in>N_out'] || 0));
   };
   let totalI = 0;
-  if (meter && !states[meter.id].blown) {
+  if (gridOk) {
     const Lk = key(meter.id, 'L_out');
     for (const e of elems) { if (e.a === Lk) totalI += e.I; else if (e.b === Lk) totalI -= e.I; }
   }
-  return { elems, volt, devI, imbalance, totalI };
+  if (pv) {
+    // อินเวอร์เตอร์ที่จ่ายไฟเอง (ระบบกันไฟย้อนเสีย) แต่โหลดเกินกำลังที่ผลิตได้ → หยุด แล้วคำนวณใหม่
+    const over = pvIslandCheck(pv, elems, volt, ctx.pv, key, circuit);
+    if (over) { (ctx.pv.off ||= new Set()).add(over); return analyze(circuit, states, meter, ctx); }
+  }
+  return { elems, volt, devI, imbalance, totalI, pv: pv?.info || null };
 }
 
 // y อยู่ถัดจากตัวที่ถูกสับลงในกราฟ gOff ไหม (ขั้ว L เข้าของ y ไม่มีไฟ) — ใช้ตัดสินเมื่อสองตัวดูแลสายชุดเดียวกัน
@@ -311,6 +323,10 @@ export function solve(circuit, opts = {}) {
   const dead = !!opts.dead;
   // opts.motion = Set ของเซนเซอร์จับความเคลื่อนไหวที่กำลังตรวจพบคน (สถานะชั่วคราวบนหน้าจอ ไม่อยู่ในไฟล์)
   const mx = opts.motion ? { motion: opts.motion } : {};
+  // opts.solar = { sun: 0–100 (%), gridDown, wait:Set } โหมดโซล่าเซลล์เท่านั้น · ไม่มีอินเวอร์เตอร์บนกระดาน = คำนวณแบบเดิม
+  const pvOn = !!opts.solar && !dead && circuit.comps.some(isInverter);
+  if (pvOn) mx.pv = { sun: Math.max(0, Math.min(100, Number(opts.solar.sun) || 0)) / 100, gridDown: !!opts.solar.gridDown, wait: opts.solar.wait || new Set(), off: new Set() };
+  const gridDown = pvOn && mx.pv.gridDown;
   const states = cloneStates(circuit);
   const events = [];
   const warnings = [];
@@ -331,7 +347,7 @@ export function solve(circuit, opts = {}) {
     // ---- 1) ลัดวงจรตรง (L ชน N โดยไม่ผ่านโหลด) → Magnetic Trip ----
     const ctx = makeCtx(circuit, states, mx);
     const g = buildGraph(circuit, states, null, ctx);
-    if (g.dsu.find(Lk) === g.dsu.find(Nk)) {
+    if (!gridDown && g.dsu.find(Lk) === g.dsu.find(Nk)) {
       const shortPath = bfsPath(g.adj, Lk, Nk) || [];
       const sw = shortPath.filter((e) => e.kind === 'wire').map((e) => e.id);
       const shortComps = [...new Set(shortPath.filter((e) => e.kind === 'link').map((e) => e.comp))];
@@ -382,7 +398,7 @@ export function solve(circuit, opts = {}) {
   }
 
   // ---------- สถานะสุดท้าย ----------
-  const live = !!meter && !states[meter.id].blown && !dead;
+  const live = !!meter && !states[meter.id].blown && !dead && !gridDown;
   const ctx = makeCtx(circuit, states, mx);
   // หยุดจ่ายไฟ: คำนวณเหมือนไม่มีแรงดันจากมิเตอร์ (ใช้สำเนาสถานะ ไม่แก้สถานะจริงของมิเตอร์)
   const anStates = dead && meter ? { ...states, [meter.id]: { ...states[meter.id], blown: true } } : states;
@@ -571,7 +587,14 @@ export function solve(circuit, opts = {}) {
   for (const k of g.dsu.p.keys()) voltages[k] = volt(k);
   voltages[TE] = an ? Vte : null;
 
-  return { hasSource: live, dead, states, events, warnings, notes, terminals, voltages, wires, comps, totalI, totalP, overloads };
+  const res = { hasSource: live, dead, states, events, warnings, notes, terminals, voltages, wires, comps, totalI, totalP, overloads };
+  // ---- โหมดโซล่าเซลล์: สถานะอินเวอร์เตอร์ และซื้อ/ขายไฟที่มิเตอร์ (เพิ่มเฉพาะเมื่อมีอินเวอร์เตอร์และได้ opts.solar) ----
+  if (pvOn) {
+    for (const [id, info] of Object.entries(an?.pv || {})) comps[id] = { ...(comps[id] || {}), on: info.P > 0, pv: info };
+    if (gridDown && meter && (volt(Lk) ?? 0) > V_NOMINAL / 2) warnings.push(`อันตราย: ไฟจากอินเวอร์เตอร์ย้อนออกไปถึงมิเตอร์และสายของการไฟฟ้า ขณะที่ไฟการไฟฟ้าดับ — ช่างที่ซ่อมสายนอกบ้านอาจถูกไฟดูด`);
+    res.pv = pvSummary(circuit, res, mx.pv, an ? an.totalI : 0);
+  }
+  return res;
 }
 
 // ---------- ตรวจการออกแบบ: Ib ≤ In ≤ Iz และ TN-C-S ----------

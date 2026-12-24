@@ -464,6 +464,26 @@ export const DEFS = {
     loads: (c) => [{ a: 'L', b: 'N', P: Number(c.props.W) || 0, PF: Number(c.props.PF) || 1 }],
     faults: true,
   },
+
+  // ---------- โหมดโซล่าเซลล์ (ฝั่ง AC เท่านั้น ไม่เดินสาย DC) — วางได้จากแถบอุปกรณ์เฉพาะในโหมดนี้ ----------
+  // ไม่มีหน้าสัมผัส/โหลดในแกนจำลองเดิม: การจ่ายไฟคิดใน solar.js และทำงานเฉพาะเมื่อ solve() ได้ opts.solar
+  inverter: {
+    name: 'อินเวอร์เตอร์ออนกริด 1 เฟส', group: 'โซล่าเซลล์', din: 0, prefix: 'INV',
+    props: {
+      kw: { label: 'ขนาดอินเวอร์เตอร์ (kW)', type: 'select', options: opts([3, 5]), default: 3 },
+      anti: { label: 'ระบบกันไฟย้อน (ตั้งโจทย์)', type: 'select', default: 'ok',
+        options: [{ value: 'ok', label: 'ปกติ (ไฟการไฟฟ้าหายแล้วหยุดจ่าย)' }, { value: 'fail', label: 'เสีย (ยังจ่ายไฟต่อเมื่อไฟการไฟฟ้าหาย)' }] },
+    },
+    state: {},
+    box: () => ({ x: -70, y: -50, w: 140, h: 170 }),
+    terms: () => [
+      { id: 'L', x: -20, y: -60, kind: 'L', label: 'L (AC ออก)' },
+      { id: 'N', x: 0, y: -60, kind: 'N', label: 'N (AC ออก)' },
+      { id: 'G', x: 20, y: -60, kind: 'G', label: 'G (โครงโลหะ)' },
+    ],
+    links: () => [], loads: () => [],
+    inverter: true,
+  },
 };
 
 // ลัดวงจรจำลอง: L-N หรือ L-G (ต่อถึงกันโดยตรงภายในเครื่อง) — ไฟรั่ว 35 mA คิดใน solver.js
@@ -591,6 +611,8 @@ export const PALETTE = [
   { type: 'load', label: 'เครื่องทำน้ำอุ่น', preset: { kind: 'heater', W: 4500, PF: 1 }, sub: 'เต้ารับและเครื่องใช้' },
   { type: 'load', label: 'ปั๊มน้ำ', preset: { kind: 'pump', W: 750, PF: 0.8 }, sub: 'เต้ารับและเครื่องใช้' },
   { type: 'load', label: 'โหลดทั่วไป', preset: { kind: 'general', W: 1000, PF: 1 }, sub: 'เต้ารับและเครื่องใช้' },
+  // solar: แสดงเฉพาะในโหมดโซล่าเซลล์
+  { type: 'inverter', solar: true, tip: 'อินเวอร์เตอร์ออนกริด (ฝั่ง AC) ต่อเข้าลูกย่อยของตัวเองในตู้ · จ่ายไฟตามแสงแดด และหยุดจ่ายเมื่อไฟการไฟฟ้าหาย' },
 ];
 
 // หมุนพิกัดตามมุม 0/90/180/270
