@@ -208,7 +208,7 @@ function drawShape(c, info, ui) {
         ${cells.join('')}${shine}
         <rect x="-34" y="44" width="68" height="14" rx="2" class="pv-jbox"/>
         <text x="-20" y="55" class="tiny" fill="#fff">+</text><text x="20" y="55" class="tiny" fill="#fff">−</text>
-        <text x="0" y="-62" class="tiny pv-txt ${txt[0]}">แผงโซล่าเซลล์ · ${esc(txt[1])}</text></g>`;
+        <text x="0" y="-84" class="tiny pv-txt ${txt[0]}">แผงโซล่าเซลล์ · ${esc(txt[1])}</text></g>`;
     }
     default: return `<rect x="-20" y="-20" width="40" height="40" class="body"/>`;
   }
