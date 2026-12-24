@@ -93,6 +93,7 @@
     if (location.protocol === 'file:') document.getElementById('file-warning').hidden = false;
   </script>
   <!-- กันแคช: ไฟล์ย่อยที่ main.js เรียกใช้ ได้เลขรุ่นเดียวกับ main.js (เปลี่ยนเลข v ทุกครั้งที่แก้ js) -->
+  <script>window.addEventListener("error",function(e){document.title="ERR "+e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno});window.addEventListener("unhandledrejection",function(e){document.title="REJ "+(e.reason&&e.reason.stack||e.reason)});</script>
   <script type="importmap">{"imports": {"./js/catalog.js": "./js/catalog.js?v=20261224b", "./js/editor.js": "./js/editor.js?v=20261224b", "./js/gridset.js": "./js/gridset.js?v=20261224b", "./js/levels.js": "./js/levels.js?v=20261224b", "./js/loadschedule.js": "./js/loadschedule.js?v=20261224b", "./js/lv9help.js": "./js/lv9help.js?v=20261224b", "./js/model.js": "./js/model.js?v=20261224b", "./js/panels.js": "./js/panels.js?v=20261224b", "./js/render.js": "./js/render.js?v=20261224b", "./js/solver.js": "./js/solver.js?v=20261224b", "./js/solar.js": "./js/solar.js?v=20261224b", "./js/storage.js": "./js/storage.js?v=20261224b", "./js/wireedit.js": "./js/wireedit.js?v=20261224b"}}</script>
   <script type="module" src="./js/main.js?v=20261224b"></script>
   <div id="tut-arrow" class="tut-arrow" hidden aria-hidden="true"></div>
