@@ -1,10 +1,11 @@
-// levels.js — โหมดฝึกหัด 10 โหมด: Sandbox + ด่าน 1–9 (ด่าน 9 สุ่มจุดเสียจากเลขโจทย์)
+// levels.js — โหมดฝึกหัด: Sandbox + ด่าน 1–9 (ด่าน 9 สุ่มจุดเสียจากเลขโจทย์) + โหมดโซล่าเซลล์ (อิสระ) + ใบงานโซล่าเซลล์ (ตรวจคำตอบ)
 // ทุกด่าน "ตรวจผ่านจากพฤติกรรมไฟฟ้า" ไม่บังคับตำแหน่งวาง:
 // โปรแกรมลองสับสวิตช์/เบรกเกอร์ จำลองไฟรั่ว/ลัดวงจรบนสำเนาของแบบงาน แล้วดูผลจากแกนจำลอง (solver.js)
 // ไฟล์นี้ไม่ใช้ window/document จึงรัน Unit Test ใน Node.js ได้
 import { emptyDoc } from './model.js';
 import { DEFS, CU, termWorld, cuWidth, cuHeight, cuBarCount, INSUL_PASS_MOHM, V_NOMINAL } from './catalog.js';
 import { SUN_DEFAULT } from './solar.js';
+import { WS_ROWS, WS_MC, WS_TOL_KW, WS_DIRS, WS_SIZES, wsRowText, wsNum, emptyWs, cleanWs } from './solarws.js';
 import { solve, circuitsOf, isConnected, probeVoltage, insulationTest, key, TRUE_EARTH } from './solver.js';
 
 export const MODES = [
@@ -101,7 +102,21 @@ export const MODES = [
       'กด "▶ จ่ายไฟ" แล้วดูมิเตอร์ว่ากำลังซื้อไฟหรือขายไฟคืน · ติดตรงไหน กด "ดูเฉลย"',
     ],
   },
+  {
+    // ใบงานโซล่าเซลล์: บ้านหลังเดียวกับโหมดอิสระ (วางอุปกรณ์ไว้ ยังไม่เดินสาย) แต่มีตารางบันทึกค่า ข้อเลือกตอบ และปุ่มตรวจคำตอบ
+    // ไม่มีปุ่ม "ดูเฉลย" (ดูเฉลยได้ในโหมดอิสระ) · ส่งงานและรวมผลได้เหมือนด่าน 1–9 · เนื้อหาใบงานอยู่ใน solarws.js
+    id: 'solarws', name: 'ใบงานโซล่าเซลล์ (ตรวจคำตอบ)', ready: true,
+    brief: [
+      'ใบงานมี 4 ส่วน: ก เดินสาย · ข การทำงาน · ค ตารางบันทึกค่า · ง เลือกตอบ (ตรวจรวม 13 ข้อ) · อย่าเปลี่ยนชื่อและขนาดอุปกรณ์ (H1 18 W, AC1 1200 W, INV1 3 kW)',
+      'ส่วน ก: มิเตอร์ → เมน MB1, N ออกของเมน → บาร์ N, จุด N-G และบาร์ G → หลักดิน · H1 (ผ่าน S1) เข้า C1, P1 เข้า C2, AC1 เข้า C3 · INV1 (L N G) เข้า C4 ตัวเดียว · แผง PV1 ขั้ว + เข้า PV+ และ − เข้า PV−',
+      'ส่วน ข: กด "▶ จ่ายไฟ" ดูอินเวอร์เตอร์จ่ายไฟ แล้วลองกด "ทำให้ไฟการไฟฟ้าดับ" (ตอนตรวจ ระบบกันไฟย้อนของ INV1 ต้องตั้งเป็นปกติ)',
+      'ส่วน ค: ตั้งแดดและสับ C3 ตามแต่ละแถวของตาราง เปิดไฟ H1 ไว้ รออินเวอร์เตอร์ต่อกลับ แล้วอ่านค่าที่แผงนี้ พิมพ์เป็น kW ทศนิยม 2 ตำแหน่ง',
+      'ส่วน ง: เลือกคำตอบ แล้วกด "ตรวจคำตอบ" (กดซ้ำได้) · เสร็จแล้วกด "ส่งออก" เพื่อส่งงานให้อาจารย์',
+    ],
+  },
 ];
+// โหมดที่ใช้การคำนวณโซล่าเซลล์ (แสงแดด ไฟการไฟฟ้าดับ อินเวอร์เตอร์ในแถบอุปกรณ์)
+export const isSolarMode = (id) => id === 'solar' || id === 'solarws';
 export const modeById = (id) => MODES.find((m) => m.id === id) || MODES[0];
 
 // ---------- ตัวช่วยสร้างแบบงาน ----------
@@ -163,7 +178,7 @@ export function setupMode(store, id, opts = {}) {
   if (mode.id === 'sandbox') return newSandbox(store);
   store.replaceDoc(emptyDoc(mode.name, mode.id));
   SETUPS[mode.id](store, opts);
-  store.view = { x: 20, y: 10, zoom: mode.id === 'lv5' ? 0.45 : mode.id === 'lv9' || mode.id === 'solar' ? 0.6 : 0.8 };
+  store.view = { x: 20, y: 10, zoom: mode.id === 'lv5' ? 0.45 : mode.id === 'lv9' || isSolarMode(mode.id) ? 0.6 : 0.8 };
 }
 
 const SETUPS = {
@@ -232,6 +247,7 @@ const SETUPS = {
   // level: 1 ง่าย / 2 ปานกลาง / 3 ยาก (ไม่ใส่ = 1) · level: null = แบบเดิมสุ่ม 2–3 จุด (โจทย์ที่บันทึกก่อนมีระดับ) · tutorial = โหมดสอน
   lv9(store, opts) { buildFaultHouse(store, opts.seed, { level: 'level' in opts ? opts.level : 1, tutorial: !!opts.tutorial }); },
   solar(store, opts) { buildSolarHouse(store, { wired: !!opts.answer }); },
+  solarws(store) { buildSolarHouse(store); store.doc.solarWs = emptyWs(); },
   lv8(store) {
     const { b, cu } = buildBase(store, { slots: 4, mainProps: { rating: 40 } });
     const c1 = b.add('mcb', 0, 1200, { mount: 'bus', rating: 10, curve: 'B', circuit: 'พัดลมเพดาน' }); b.seat(c1, cu, 2);
@@ -796,6 +812,88 @@ const CHECKS = {
       item(`วัดฉนวนทุกวงจร (สับเบรกเกอร์ลง ปลดโหลด) ได้ไม่น้อยกว่า ${INSUL_PASS_MOHM} MΩ`, insOK, 'ใช้เครื่องวัดฉนวน (I) วัดจากขั้ว L ออกของเบรกเกอร์แต่ละตัวไปบาร์ G'),
       item('ไม่มีจุดต่อร้อน และไม่มีเบรกเกอร์ทริป', cool && !on.events.length),
     ];
+  },
+  solarws(doc) {
+    const lab = ['S1', 'H1', 'P1', 'AC1', 'C1', 'C2', 'C3', 'C4', 'INV1', 'PV1'];
+    const [s1, h1, p1, ac, c1, c2, c3, c4, inv, pv] = lab.map((l) => byLabel(doc, l));
+    const mb = ofType(doc, 'main_breaker', 'rcd_main')[0], cu = ofType(doc, 'consumer_unit')[0];
+    const m = ofType(doc, 'meter')[0], rod = ofType(doc, 'earth_rod')[0];
+    if (!mb || !cu || !m || !rod || [s1, h1, p1, ac, c1, c2, c3, c4, inv, pv].some((x) => !x)) return [item(`ต้องมีมิเตอร์ ตู้ เมน หลักดิน และ ${lab.join(' ')} บนกระดาน (อย่าเปลี่ยนชื่ออุปกรณ์) — กด "เริ่มใหม่" ถ้าอุปกรณ์หาย`, false)];
+    const ws = cleanWs(doc.solarWs);
+    const wrong = (list) => list.filter(([ok]) => !ok).map(([, t]) => t);
+    const group = (text, list) => { const w = wrong(list); return item(text, !w.length, w.length ? 'ยังไม่ถูก: ' + w.join(' · ') : ''); };
+    const G = (c) => isConnected(doc, key(c.id, 'G'), key(cu.id, 'G1'));
+    const fedBy = (load, cb) => feederOf(doc, load.id).some((x) => x.id === cb.id);
+    // ทุกการทดลอง: เปิดไฟ H1 (S1) และเสียบเครื่อง 1000 W ที่ P1 · ระบบกันไฟย้อนใช้ค่าที่นักศึกษาตั้งไว้
+    const base = { [s1.id]: { state: { on: true } }, [p1.id]: { props: { plugW: 1000 } } };
+    const { r } = runOK(doc, base);
+    const offMain = runOK(doc, merge(base, { [mb.id]: { state: { on: false } } })).r;
+    const offS1 = runOK(doc, merge(base, { [s1.id]: { state: { on: false } } })).r;
+    const sun70 = runOK(doc, base, { solar: { sun: 70 } }).r;
+    const down = runOK(doc, base, { solar: { sun: 70, gridDown: true } }).r;
+    const ip = sun70.comps[inv.id]?.pv, dp = down.comps[inv.id]?.pv;
+    // ส่วน ก: เดินสาย
+    const a1 = group('ส่วน ก ข้อ 1 ไฟเข้าบ้าน: มิเตอร์ → เมน MB1 (L และ N), สาย N ออกของเมน → บาร์ N, จุด N-G 1 จุด และบาร์ G → หลักดิน', [
+      [r.terminals[key(mb.id, 'L_in')] === 'L' && isConnected(doc, key(m.id, 'N_out'), key(mb.id, 'N_in')), 'สาย L และ N จากมิเตอร์เข้าขั้วบนของเมน'],
+      [r.terminals[key(cu.id, 'N1')] === 'N' && offMain.terminals[key(cu.id, 'N1')] !== 'N', 'สาย N ออกของเมนเข้าบาร์ N'],
+      [r.notes.some((n) => n.includes('N-G')), 'จุดต่อ N-G 1 จุด (ขั้ว N เข้าของเมนไปบาร์ G)'],
+      [isConnected(doc, key(cu.id, 'G1'), key(rod.id, 'E')), 'สายจากบาร์ G ลงหลักดิน'],
+    ]);
+    const a2 = group('ส่วน ก ข้อ 2 วงจรในบ้าน: H1 (ผ่าน S1) บน C1, P1 บน C2, AC1 บน C3 ทำงาน และขา G ต่อถึงบาร์ G', [
+      [fedBy(h1, c1) && r.comps[h1.id]?.on && !offS1.comps[h1.id]?.on && touchV(offS1, h1, 'L') < 50, 'H1 ได้ไฟจาก C1 เปิด-ปิดด้วย S1 และ S1 ต้องตัดสาย L'],
+      [fedBy(p1, c2) && r.comps[p1.id]?.on && touchV(r, p1, 'L') > 200 && touchV(r, p1, 'N') < 50, 'P1 ได้ไฟจาก C2 ถูกขั้ว (L มีไฟ N ไม่มีไฟ)'],
+      [fedBy(ac, c3) && r.comps[ac.id]?.on, 'AC1 ได้ไฟจาก C3'],
+      [G(p1) && G(ac), 'ขา G ของ P1 และ AC1 ต่อถึงบาร์ G'],
+      [Number(h1.props.watt) === WS_SIZES.H1 && Number(ac.props.W) === WS_SIZES.AC1, `ขนาด H1 ${WS_SIZES.H1} W และ AC1 ${WS_SIZES.AC1} W ตามใบงาน`],
+    ]);
+    // ดูสายที่ต่อจริง: สับเบรกเกอร์ลงทุกตัวบนสำเนา (เบรกเกอร์ที่สับขึ้นจะเชื่อม L ออกทุกตัวผ่านบัสบาร์)
+    const opened = variant(doc, Object.fromEntries(doc.comps.filter((c) => DEFS[c.type].protect).map((c) => [c.id, { state: { on: false } }])));
+    const wiredTo = (cb) => isConnected(opened, key(inv.id, 'L'), key(cb.id, 'L_out'));
+    const others = [c1, c2, c3].some(wiredTo);
+    const a3 = group('ส่วน ก ข้อ 3 อินเวอร์เตอร์ INV1 อยู่บนลูกย่อยของตัวเอง C4 (L N G ถูกขั้ว)', [
+      [wiredTo(c4) && !others, 'สาย L ของ INV1 เข้าขั้ว L ออกของ C4 เท่านั้น'],
+      [![h1, p1, ac].some((x) => fedBy(x, c4)), 'C4 ต้องจ่ายให้ INV1 ตัวเดียว ไม่มีโหลดอื่น'],
+      [isConnected(doc, key(inv.id, 'N'), key(cu.id, 'N1')) && !!ip && !ip.swapped, 'สาย N ของ INV1 เข้าบาร์ N และ L/N ไม่สลับ'],
+      [G(inv), 'ขา G ของ INV1 ต่อถึงบาร์ G'],
+      [Number(inv.props.kw) === WS_SIZES.INV1, `ขนาด INV1 ${WS_SIZES.INV1} kW ตามใบงาน`],
+    ]);
+    const Ib = (Number(inv.props.kw) || 3) * 1000 / V_NOMINAL, In = Number(c4.props.rating) || 0;
+    const invWires = doc.wires.filter((w) => [[w.from.c, w.from.t], [w.to.c, w.to.t]].some(([c, t]) => (c === inv.id && (t === 'L' || t === 'N')) || (c === c4.id && t === 'L_out')));
+    const minIz = invWires.length ? Math.min(...invWires.map((w) => r.wires[w.id]?.Iz ?? 0)) : 0;
+    const a4 = item(`ส่วน ก ข้อ 4 ขนาด C4 และสาย: กระแสอินเวอร์เตอร์ ${Ib.toFixed(1)} A ≤ พิกัด C4 ≤ ที่สายรับได้ (Ib ≤ In ≤ Iz)`,
+      invWires.length >= 2 && Ib <= In && In <= minIz,
+      invWires.length < 2 ? 'เดินสาย L และ N ของ INV1 ก่อน' : `ตอนนี้ C4 ${In} A · สายเล็กสุดในวงจรนี้รับได้ ${minIz} A`);
+    const dc = sun70.comps[inv.id]?.pvDcLink || 'none';
+    const DC_HINT = { none: 'ยังไม่ได้ต่อแผงเข้า PV+ และ PV− ของ INV1', rev: 'ต่อสลับขั้ว: + ของแผงต้องเข้า PV+ และ − เข้า PV−', short: 'PV+ กับ PV− ต่อถึงกัน (ลัดวงจรฝั่ง DC)', mix: 'สาย DC ไปต่อกับขั้ว AC' };
+    const a5 = item('ส่วน ก ข้อ 5 แผง PV1 ต่อเข้าอินเวอร์เตอร์ถูกขั้ว (+ → PV+, − → PV−)', dc === 'ok', DC_HINT[dc] || '');
+    // ส่วน ข: การทำงาน (ลองบนสำเนาของงาน)
+    const works = !!ip && ip.status === 'grid' && ip.P > 0 && !sun70.events.length && [h1, p1, ac].every((x) => sun70.comps[x.id]?.on);
+    const b1 = item('ส่วน ข ข้อ 1 แดด 70%: INV1 จ่ายไฟเข้าบ้าน H1 P1 AC1 ทำงาน และไม่มีเบรกเกอร์ทริป', works,
+      sun70.events.length ? 'มีเบรกเกอร์ทริปหรือลัดวงจร — ดูคำเตือนแล้วแก้สาย' : 'ทำส่วน ก ให้ครบ แล้วกด "▶ จ่ายไฟ" ดูว่า INV1 ขึ้นว่ากำลังจ่ายไฟ');
+    const stops = works && !!dp && dp.status === 'stop' && touchV(down, p1, 'L') < 50 && inv.props.anti !== 'fail';
+    const b2 = item('ส่วน ข ข้อ 2 ไฟการไฟฟ้าดับ: INV1 หยุดจ่ายทันที และเต้ารับ P1 ไม่มีไฟย้อน', stops,
+      !works ? 'ทำข้อ แดด 70% ให้ผ่านก่อน' : 'ตั้ง "ระบบกันไฟย้อน" ใน Properties ของ INV1 เป็นปกติ');
+    // ส่วน ค: ตารางบันทึกค่า เทียบกับค่าที่โปรแกรมคำนวณจากกระดานนี้ในสภาพของแถวนั้น
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const near = (s, v) => { const n = wsNum(s); return n !== null && Math.abs(n - r2(v)) <= WS_TOL_KW + 1e-9; };
+    const rows = WS_ROWS.map((row, i) => {
+      const a = ws.rows[row.id];
+      const label = `ส่วน ค แถว ${i + 1} (${wsRowText(row)}): ค่าผลิต ใช้ในบ้าน และมิเตอร์ตรงกับที่โปรแกรมคำนวณ (คลาดได้ ±${WS_TOL_KW} kW)`;
+      if (!a.gen && !a.use && !a.dir && !a.kw) return item(label, false, 'ยังไม่ได้กรอกแถวนี้');
+      if (!works) return item(label, false, 'ทำส่วน ก และ ส่วน ข ข้อ 1 ให้ผ่านก่อน ค่าในตารางจึงตรวจได้');
+      const p = runOK(doc, merge(base, { [c3.id]: { state: { on: row.ac } } }), { solar: { sun: row.sun } }).r.pv;
+      if (!p) return item(label, false, 'โปรแกรมคำนวณแถวนี้ไม่ได้');
+      const dir = p.sell > 0 ? 'sell' : p.buy > 0 ? 'buy' : 'none', amt = (p.sell || p.buy) / 1000;
+      const bad = [];
+      if (!near(a.gen, p.gen / 1000)) bad.push('ผลิตจากโซล่า');
+      if (!near(a.use, p.use / 1000)) bad.push('ใช้ในบ้าน');
+      if (a.dir !== dir) bad.push('มิเตอร์ซื้อไฟหรือขายคืน');
+      else if (dir !== 'none' ? !near(a.kw, amt) : !(a.kw === '' || near(a.kw, 0))) bad.push(`ค่าที่มิเตอร์ (${WS_DIRS[dir]})`);
+      return item(label, !bad.length, bad.length ? `ช่องที่ยังไม่ตรง: ${bad.join(', ')} — ตั้งแดด ${row.sun}% สับ C3 ${row.ac ? 'ขึ้น' : 'ลง'} เปิด S1 กดจ่ายไฟ รออินเวอร์เตอร์ต่อกลับ แล้วอ่านใหม่` : '');
+    });
+    // ส่วน ง: เลือกตอบ
+    const mc = WS_MC.map((q, i) => item(`ส่วน ง ข้อ ${i + 1}: ${q.text}`, ws.mc[q.id] === q.answer, ws.mc[q.id] ? q.hint : 'ยังไม่ได้เลือกคำตอบ'));
+    return [a1, a2, a3, a4, a5, b1, b2, ...rows, ...mc];
   },
   lv8(doc) {
     const dm = ofType(doc, 'dimmer')[0], f = ofType(doc, 'fan')[0], ps = ofType(doc, 'photo_sw')[0], h = ofType(doc, 'lamp')[0];

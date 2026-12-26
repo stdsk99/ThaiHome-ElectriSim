@@ -1,6 +1,7 @@
 // storage.js — บันทึกอัตโนมัติใน localStorage และ Export/Import ไฟล์ .json
 import { DEFS } from './catalog.js';
 import { DOC_VERSION } from './model.js';
+import { cleanWs } from './solarws.js';
 
 const KEY = 'thaihome-electrisim.v1';
 let timer = null;
@@ -76,5 +77,7 @@ export function validateDoc(d) {
     d.student = { name: t(o.name, 80), id: t(o.id, 30), group: t(o.group, 30) };
   }
   if ('exportedAt' in d && typeof d.exportedAt !== 'string') delete d.exportedAt;
+  // ใบงานโซล่าเซลล์: ค่าในตารางและข้อเลือกตอบ (ข้อความสั้น ๆ ตัวเลือกที่รู้จักเท่านั้น)
+  if ('solarWs' in d) d.solarWs = cleanWs(d.solarWs);
   return d;
 }

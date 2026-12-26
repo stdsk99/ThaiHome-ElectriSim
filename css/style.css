@@ -638,3 +638,17 @@ table.ls.grade li.ok { color: #1a7f37; } table.ls.grade li.bad { color: #b42318;
 #grade-view { z-index: 5; }
 @media (max-width: 1099px) { .grade-wrap { padding-top: 60px; } }
 body.touch-ui .grade-wrap { padding-top: 60px; }
+/* ใบงานโซล่าเซลล์ (โหมด solarws) */
+.ws-sec { border: 1px solid var(--line, #d0d7de); border-radius: 8px; padding: 8px; margin: 8px 0; }
+.ws-h { font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+.ws-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.ws-table th { font-weight: 600; text-align: left; padding: 2px 3px; border-bottom: 1px solid var(--line, #d0d7de); }
+.ws-table th:first-child { width: 30%; }
+.ws-table td { padding: 3px; vertical-align: top; border-bottom: 1px dashed var(--line, #d0d7de); }
+.ws-table td small { color: #6b5a3a; }
+.ws-table input, .ws-table select { width: 100%; box-sizing: border-box; font-size: 12px; padding: 2px 3px; }
+.ws-table select + input { margin-top: 3px; }
+.ws-q { font-size: 12px; margin-bottom: 8px; }
+.ws-q .ws-qt { font-weight: 600; margin-bottom: 3px; }
+.ws-q label { display: flex; gap: 5px; align-items: flex-start; margin: 2px 0 2px 6px; cursor: pointer; line-height: 1.35; }
+.ws-q label input { margin-top: 2px; flex: none; }

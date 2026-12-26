@@ -8,7 +8,8 @@ import { gridSet, loadGrid, saveGrid, GRID_SIZES } from './gridset.js';
 import { buildPalette, renderProperties } from './panels.js';
 import { autosave, loadSaved, exportJSON, importJSON, downloadText } from './storage.js';
 import { isGradedMode, setStudent, cleanStudent, exportFileName, gradeDoc, sortResults, duplicateKeys, toCSV } from './results.js';
-import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Upgrade, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER, LV9_LEVELS, LV9_PARTS, lv9Level } from './levels.js';
+import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Upgrade, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER, LV9_LEVELS, LV9_PARTS, lv9Level, isSolarMode } from './levels.js';
+import { WS_ROWS, WS_MC, WS_DIRS, cleanWs } from './solarws.js';
 import { explainTester, explainVolt, explainOhm, TUT_STEPS, tutAdvance, tutNeed } from './lv9help.js';
 import { renderLoadSchedule } from './loadschedule.js';
 import { PV_RECONNECT_S, docSun, SOLAR_NOTE, isInverter } from './solar.js';
@@ -52,8 +53,8 @@ const log = [];
 function simulate() {
   for (const id of [...ui.motion.keys()]) if (!store.comp(id)) ui.motion.delete(id);
   const base = { deferThermal: true, dead: !ui.powered, motion: new Set(ui.motion.keys()) };
-  if (store.doc.mode === 'solar') {
-    // โหมดโซล่าเซลล์เท่านั้น: ส่งแสงแดด ไฟการไฟฟ้าดับ และอินเวอร์เตอร์ที่รอต่อกลับ ให้แกนจำลอง
+  if (isSolarMode(store.doc.mode)) {
+    // โหมดโซล่าเซลล์และใบงานโซล่าเซลล์เท่านั้น: ส่งแสงแดด ไฟการไฟฟ้าดับ และอินเวอร์เตอร์ที่รอต่อกลับ ให้แกนจำลอง
     const run = () => solve(store.doc, { ...base, solar: { sun: docSun(store.doc), gridDown: ui.pv.gridDown, wait: new Set(ui.pv.wait.keys()) } });
     sim = run();
     if (pvTrack(sim)) sim = run(); // เพิ่งเห็นไฟการไฟฟ้า: เริ่มนับถอยหลังก่อนจ่าย แล้วคำนวณใหม่
@@ -328,7 +329,7 @@ function updateProbe() {
 // ---------- วาดทุกส่วนใหม่ ----------
 function refresh(opts = {}) {
   if (opts.solve !== false) simulate();
-  const solarMode = store.doc.mode === 'solar';
+  const solarMode = isSolarMode(store.doc.mode);
   ui.solar = solarMode; ui.pvSun = solarMode ? docSun(store.doc) / 100 : 0;
   ui.pvSum = solarMode ? sim?.pv || null : null; ui.pvWait = ui.pv.wait;
   if (ui.palSolar !== solarMode) { // แถบอุปกรณ์: อินเวอร์เตอร์แสดงเฉพาะโหมดโซล่าเซลล์
@@ -536,7 +537,7 @@ const editor = new Editor(svg, store, {
 });
 
 function pickPalette(type, preset) { editor.startPlace(type, preset); if (panels.drawer()) panels.close(); }
-ui.palSolar = store.doc.mode === 'solar';
+ui.palSolar = isSolarMode(store.doc.mode);
 buildPalette($('#palette'), pickPalette, { solar: ui.palSolar });
 document.body.classList.toggle('solar-mode', ui.palSolar);
 
@@ -720,6 +721,7 @@ function startMode(id, opts = {}) {
   addLog(`เริ่ม ${modeById(id).name} (ยังไม่จ่ายไฟ)`);
   status(id === 'sandbox' ? 'พร้อมใช้งาน — เลือกอุปกรณ์จากแถบซ้ายเพื่อวางบนกระดาน · ต่อเสร็จแล้วกด "▶ จ่ายไฟ" (P)'
     : id === 'solar' ? (opts.answer ? 'นี่คือเฉลยที่ต่อสายครบแล้ว — กด "▶ จ่ายไฟ" (P) แล้วลองเลื่อนแสงแดดที่แผงด้านขวา' : 'วางอุปกรณ์ไว้ให้แล้ว เดินสายให้ครบ แล้วกด "▶ จ่ายไฟ" (P) · ดูวิธีที่แผงด้านขวา')
+    : id === 'solarws' ? 'วางอุปกรณ์ไว้ให้แล้ว เดินสายตามใบงาน แล้วกด "▶ จ่ายไฟ" (P) · ใบงานและตารางบันทึกค่าอยู่ที่แผงด้านขวา'
     : id === 'lv9' ? 'อ่านใบแจ้งซ่อมที่แผงด้านขวา แล้วใช้ไขควงหรือมัลติมิเตอร์หาจุดเสีย · ครั้งแรกลองกดปุ่ม "โหมดสอน"'
       : 'อ่านโจทย์ที่แผงด้านขวา ต่อสายแล้วกด "▶ จ่ายไฟ" (P) เพื่อทดสอบ และกด "ตรวจคำตอบ" เมื่อทำเสร็จ');
 }
@@ -730,7 +732,7 @@ function renderMission() {
   const mode = modeById(store.doc.mode);
   if (mode.id === 'sandbox') { el.hidden = true; delete el.dataset.pv; panels.label(); return; }
   el.hidden = false; panels.label();
-  if (mode.id === 'solar') return renderSolarPanel(el, mode);
+  if (isSolarMode(mode.id)) return renderSolarPanel(el, mode);
   delete el.dataset.pv;
   const m = ui.mission?.mode === mode.id ? ui.mission : null;
   const pass = m && m.results.length && m.results.every((r) => r.ok);
@@ -768,10 +770,11 @@ function renderMission() {
   }
 }
 
-// ---------- แผงโหมดโซล่าเซลล์ (โหมดอิสระ ไม่มีปุ่มตรวจคำตอบ) ----------
-// สร้างครั้งเดียว แล้วอัปเดตเฉพาะตัวเลข (กันแถบเลื่อนหลุดขณะลาก)
+// ---------- แผงโหมดโซล่าเซลล์ (โหมดอิสระ ไม่มีปุ่มตรวจคำตอบ) และใบงานโซล่าเซลล์ (มีปุ่มตรวจคำตอบ) ----------
+// สร้างครั้งเดียวต่อโหมด แล้วอัปเดตเฉพาะตัวเลข (กันแถบเลื่อนหลุดขณะลาก และช่องที่กำลังพิมพ์ไม่หาย)
 function renderSolarPanel(el, mode) {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  if (mode.id === 'solarws') return renderSolarWs(el, mode, esc);
   if (el.dataset.pv !== '1') {
     el.dataset.pv = '1';
     el.innerHTML = `<div class="panel-title">โจทย์</div><div class="mission-body">
@@ -803,6 +806,25 @@ function renderSolarPanel(el, mode) {
     $('#pv-answer').onclick = () => { if (confirm('ดูเฉลย? โปรแกรมจะโหลดบ้านที่ต่อสายครบแล้ว งานบนกระดานตอนนี้จะถูกแทนที่ (กด "ส่งออก" เก็บไว้ก่อนได้)')) startMode('solar', { answer: true }); };
     $('#btn-restart').onclick = () => { if (confirm('เริ่มใหม่? กระดานจะกลับเป็นอุปกรณ์ที่ยังไม่เดินสาย งานที่ทำไว้จะหายไป')) startMode('solar'); };
   }
+  pvControls();
+}
+// แถบแสงแดด ปุ่มไฟการไฟฟ้าดับ และตัวเลขผลิต/ใช้/ซื้อขาย (ใช้ทั้ง 2 โหมด)
+const PV_BOX = `<div class="pv-box">
+        <label class="pv-sun" title="แสงแดดที่ตกบนแผง (0% = กลางคืน)">☀ แสงแดด <input type="range" id="pv-sun" min="0" max="100" step="5"> <b id="pv-sun-txt"></b></label>
+        <div class="btn-row"><button class="btn" id="pv-grid"></button></div>
+        <div class="pv-read" id="pv-read"></div>
+      </div>`;
+function pvBind() {
+  $('#pv-sun').addEventListener('input', (e) => { store.doc.sun = Number(e.target.value); refresh(); });
+  $('#pv-sun').addEventListener('change', (e) => e.currentTarget.blur());
+  $('#pv-grid').onclick = (e) => {
+    e.currentTarget.blur();
+    ui.pv.gridDown = !ui.pv.gridDown;
+    addLog(ui.pv.gridDown ? 'จำลองไฟการไฟฟ้าดับ' : 'ไฟการไฟฟ้ากลับมาแล้ว', ui.pv.gridDown ? 'warn' : '');
+    refresh({ save: false });
+  };
+}
+function pvControls() {
   const sun = docSun(store.doc), inp = $('#pv-sun');
   if (document.activeElement !== inp) inp.value = String(sun);
   $('#pv-sun-txt').textContent = sun + '%';
@@ -812,7 +834,7 @@ function renderSolarPanel(el, mode) {
   pvReadout();
 }
 function pvReadout() {
-  const el = $('#pv-read'); if (!el || store.doc.mode !== 'solar') return;
+  const el = $('#pv-read'); if (!el || !isSolarMode(store.doc.mode)) return;
   const kw = (w) => (w / 1000).toFixed(2) + ' kW';
   const pv = sim?.pv;
   if (!ui.powered) { el.innerHTML = 'ยังไม่จ่ายไฟ — กด "▶ จ่ายไฟ" (P) เพื่อดูการผลิตและซื้อ/ขายไฟ'; return; }
@@ -821,6 +843,80 @@ function pvReadout() {
   const net = pv.gridDown ? '<span class="pv-net down">ไฟการไฟฟ้าดับ — มิเตอร์ไม่มีไฟ</span>'
     : pv.sell > 0 ? `<span class="pv-net sell">ขายไฟคืน ${kw(pv.sell)}</span>` : pv.buy > 0 ? `<span class="pv-net buy">ซื้อไฟ ${kw(pv.buy)}</span>` : '<span class="pv-net">ไม่ซื้อไม่ขาย</span>';
   el.innerHTML = `ผลิตจากโซล่า <b>${kw(pv.gen)}</b> · ใช้ในบ้าน <b>${kw(pv.use)}</b><br>มิเตอร์: ${net}${waits.length ? `<br><small>${waits.join(' · ')}</small>` : ''}`;
+}
+
+// ใบงานโซล่าเซลล์: แผงควบคุมเดียวกับโหมดอิสระ + ตารางบันทึกค่า (ส่วน ค) + ข้อเลือกตอบ (ส่วน ง) + ปุ่มตรวจคำตอบ
+// ไม่มีปุ่ม "ดูเฉลย" · คำตอบเก็บใน doc.solarWs (บันทึกอัตโนมัติและอยู่ในไฟล์ส่งงาน) · Ctrl+Z ไม่ย้อนคำตอบ
+const WS_LETTER = { a: 'ก', b: 'ข', c: 'ค', d: 'ง' };
+function wsDoc() { store.doc.solarWs = cleanWs(store.doc.solarWs); return store.doc.solarWs; }
+function renderSolarWs(el, mode, esc) {
+  if (el.dataset.pv !== 'ws') {
+    el.dataset.pv = 'ws'; delete el.dataset.wsAt;
+    const dirOpts = `<option value="">เลือก</option>${Object.entries(WS_DIRS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}`;
+    el.innerHTML = `<div class="panel-title">โจทย์</div><div class="mission-body">
+      <div class="mission-name">${esc(mode.name)}</div>
+      <ol class="brief">${mode.brief.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>
+      ${PV_BOX}
+      <div class="ws-sec"><div class="ws-h">ส่วน ค ตารางบันทึกค่า (kW)</div>
+        <table class="ws-table"><thead><tr><th>สภาพ</th><th>ผลิต</th><th>ใช้ในบ้าน</th><th>มิเตอร์</th></tr></thead><tbody>
+        ${WS_ROWS.map((r, i) => `<tr><td><b>${i + 1}.</b> แดด ${r.sun}%<br><small>${r.ac ? 'เปิดแอร์' : 'ปิดแอร์'}</small></td>
+          <td><input data-ws="${r.id}.gen" inputmode="decimal" maxlength="8" aria-label="แถว ${i + 1} ผลิต kW"></td>
+          <td><input data-ws="${r.id}.use" inputmode="decimal" maxlength="8" aria-label="แถว ${i + 1} ใช้ในบ้าน kW"></td>
+          <td><select data-ws="${r.id}.dir" aria-label="แถว ${i + 1} มิเตอร์">${dirOpts}</select><input data-ws="${r.id}.kw" inputmode="decimal" maxlength="8" aria-label="แถว ${i + 1} ค่าที่มิเตอร์ kW"></td></tr>`).join('')}
+        </tbody></table>
+        <div class="note small-note">ทุกแถว: เปิดไฟ H1 (S1) เสียบเครื่อง 1000 W ที่ P1 · เปลี่ยนแดดแล้วรออินเวอร์เตอร์ต่อกลับก่อนอ่าน</div>
+      </div>
+      <div class="ws-sec"><div class="ws-h">ส่วน ง เลือกตอบ</div>
+        ${WS_MC.map((q, i) => `<div class="ws-q"><div class="ws-qt">${i + 1}. ${esc(q.text)}</div>
+          ${Object.entries(q.choices).map(([k, v]) => `<label><input type="radio" name="ws-${q.id}" value="${k}" data-wsq="${q.id}"> ${WS_LETTER[k]}. ${esc(v)}</label>`).join('')}</div>`).join('')}
+      </div>
+      <div class="btn-row"><button class="btn primary" id="btn-check">ตรวจคำตอบ</button><button class="btn" id="btn-restart">เริ่มใหม่</button></div>
+      <div id="ws-results"></div>
+      <div class="note small-note">${esc(SOLAR_NOTE)}</div>
+    </div>`;
+    pvBind();
+    el.querySelectorAll('[data-ws]').forEach((inp) => {
+      const save = (e) => {
+        const [row, f] = e.currentTarget.dataset.ws.split('.');
+        const ws = wsDoc(); ws.rows[row][f] = e.currentTarget.value; store.doc.solarWs = cleanWs(ws);
+        autosave(store);
+      };
+      inp.addEventListener(inp.tagName === 'SELECT' ? 'change' : 'input', save);
+      if (inp.tagName === 'SELECT') inp.addEventListener('change', (e) => e.currentTarget.blur());
+    });
+    el.querySelectorAll('[data-wsq]').forEach((inp) => inp.addEventListener('change', (e) => {
+      const ws = wsDoc(); ws.mc[e.currentTarget.dataset.wsq] = e.currentTarget.value; store.doc.solarWs = cleanWs(ws);
+      e.currentTarget.blur(); autosave(store);
+    }));
+    $('#btn-check').onclick = (e) => {
+      e.currentTarget.blur();
+      const results = checkMode(store.doc, mode.id);
+      ui.mission = { mode: mode.id, results, at: new Date().toLocaleTimeString('th-TH', { hour12: false }) };
+      const ok = results.filter((r) => r.ok).length;
+      addLog(`ตรวจคำตอบ ${mode.name}: ผ่าน ${ok}/${results.length} ข้อ`, ok === results.length ? '' : 'warn');
+      renderMission();
+    };
+    $('#btn-restart').onclick = () => { if (confirm('เริ่มใหม่? กระดานจะกลับเป็นอุปกรณ์ที่ยังไม่เดินสาย และคำตอบในตารางกับข้อเลือกตอบจะหายไป')) startMode('solarws'); };
+  }
+  // ช่องคำตอบ: แสดงค่าจากงาน (หลังนำเข้าไฟล์/เริ่มใหม่) ยกเว้นช่องที่กำลังพิมพ์
+  const ws = cleanWs(store.doc.solarWs);
+  el.querySelectorAll('[data-ws]').forEach((inp) => {
+    if (document.activeElement === inp) return;
+    const [row, f] = inp.dataset.ws.split('.'); const v = ws.rows[row][f];
+    if (inp.value !== v) inp.value = v;
+  });
+  el.querySelectorAll('[data-wsq]').forEach((inp) => { inp.checked = ws.mc[inp.dataset.wsq] === inp.value; });
+  // ผลตรวจ: วาดใหม่เมื่อกดตรวจหรือเริ่มใหม่เท่านั้น
+  const m = ui.mission?.mode === mode.id ? ui.mission : null;
+  const mark = m ? m.at + ':' + m.results.length : '';
+  if (el.dataset.wsAt !== mark) {
+    el.dataset.wsAt = mark;
+    const pass = m && m.results.length && m.results.every((r) => r.ok);
+    $('#ws-results').innerHTML = m ? `${pass ? '<div class="pass-banner">ผ่านใบงาน! ทุกข้อถูกต้อง</div>' : `<div class="note small-note">ผ่าน ${m.results.filter((r) => r.ok).length}/${m.results.length} ข้อ</div>`}
+      <ul class="results">${m.results.map((r) => `<li class="${r.ok ? 'ok' : 'bad'}"><span>${r.ok ? '✓' : '✗'}</span><div>${esc(r.text)}${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</div></li>`).join('')}</ul>
+      <div class="note small-note">ตรวจเมื่อ ${m.at} · แก้แล้วกดตรวจใหม่ได้</div>` : '<div class="note small-note">โปรแกรมจะลองสับสวิตช์ เปลี่ยนแสงแดด และทำให้ไฟการไฟฟ้าดับบนสำเนาของงาน แล้วตรวจจากพฤติกรรม</div>';
+  }
+  pvControls();
 }
 
 // ด่าน 9: ใบแจ้งซ่อม ตัวนับ ปุ่มชี้จุดเสีย/ขอคำใบ้ ขั้นตอนแนะนำ และเลขโจทย์
