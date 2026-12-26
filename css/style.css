@@ -643,10 +643,12 @@ body.touch-ui .grade-wrap { padding-top: 60px; }
 .ws-h { font-weight: 700; font-size: 13px; margin-bottom: 6px; }
 .ws-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .ws-table th { font-weight: 600; text-align: left; padding: 2px 3px; border-bottom: 1px solid var(--line, #d0d7de); }
-.ws-table th:first-child { width: 30%; }
+.ws-table th:first-child { width: 24%; }
+.ws-table th:nth-child(4) { width: 34%; }
 .ws-table td { padding: 3px; vertical-align: top; border-bottom: 1px dashed var(--line, #d0d7de); }
 .ws-table td small { color: #6b5a3a; }
-.ws-table input, .ws-table select { width: 100%; box-sizing: border-box; font-size: 12px; padding: 2px 3px; }
+.ws-table input, .ws-table select { width: 100%; box-sizing: border-box; font-size: 12px; padding: 2px 3px; min-width: 0; }
+.ws-table select { padding: 2px 0; font-size: 11.5px; }
 .ws-table select + input { margin-top: 3px; }
 .ws-q { font-size: 12px; margin-bottom: 8px; }
 .ws-q .ws-qt { font-weight: 600; margin-bottom: 3px; }
