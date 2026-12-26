@@ -99,6 +99,28 @@ test('ด่าน 4 เฉลย: น้ำอุ่น RCBO 25A + สาย 4 
   void s;
 });
 
+test('ด่าน 4: Ib คิดจากพิกัดเครื่อง — RCBO 20 A ไม่ผ่านไม่ว่าสายยาวหรือขนาดเท่าใด · 25 A + 4 mm² ผ่าน', () => {
+  const build = (rating, size, len) => {
+    const { s, d, ofType, W } = level('lv4');
+    const cu = ofType('consumer_unit')[0], [c1] = ofType('mcb'), rb = ofType('rcbo')[0];
+    const wh = ofType('load').find((c) => c.props.kind === 'heater'), ac = ofType('load').find((c) => c.props.kind === 'air');
+    rb.props.rating = rating;
+    W(cu, 'N3', rb, 'N_in', { type: 'N', size, length: 0.5 });
+    W(rb, 'L_out', wh, 'L', { size, length: len }); W(rb, 'N_out', wh, 'N', { type: 'N', size, length: len }); W(cu, 'G2', wh, 'G', { type: 'G', size, length: len });
+    W(c1, 'L_out', ac, 'L', { length: 15 }); W(cu, 'N4', ac, 'N', { type: 'N', length: 15 }); W(cu, 'G3', ac, 'G', { type: 'G', length: 15 });
+    return checkMode(d, 'lv4');
+  };
+  for (const [size, len] of [[2.5, 25], [2.5, 10], [4, 25], [6, 25]]) {
+    const res = build(20, size, len);
+    const wh = res.find((x) => x.text.includes('วงจรน้ำอุ่น'));
+    assert.equal(wh.ok, false, `20 A + ${size} mm² ${len} m ต้องไม่ผ่าน`);
+    if (len === 25 && size === 2.5) assert.ok(wh.hint.includes('20.5'), wh.hint);
+  }
+  assert.ok(allOK(build(25, 4, 25)));
+  assert.ok(allOK(build(32, 6, 25)));
+  assert.ok(allOK(build(25, 6, 25)));
+});
+
 test('ด่าน 5: เริ่มต้น เมนกันดูดตัดเองทันที และมีจุดผิดครบ 5 จุด · ซ่อมครบแล้วผ่านทุกข้อ', () => {
   const { s, d, byLabel, ofType, W } = level('lv5');
   const r0 = solve(d);

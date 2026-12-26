@@ -3,7 +3,7 @@
 // โปรแกรมลองสับสวิตช์/เบรกเกอร์ จำลองไฟรั่ว/ลัดวงจรบนสำเนาของแบบงาน แล้วดูผลจากแกนจำลอง (solver.js)
 // ไฟล์นี้ไม่ใช้ window/document จึงรัน Unit Test ใน Node.js ได้
 import { emptyDoc } from './model.js';
-import { DEFS, CU, termWorld, cuWidth, cuHeight, cuBarCount, INSUL_PASS_MOHM } from './catalog.js';
+import { DEFS, CU, termWorld, cuWidth, cuHeight, cuBarCount, INSUL_PASS_MOHM, V_NOMINAL } from './catalog.js';
 import { SUN_DEFAULT } from './solar.js';
 import { solve, circuitsOf, isConnected, probeVoltage, insulationTest, key, TRUE_EARTH } from './solver.js';
 
@@ -41,7 +41,7 @@ export const MODES = [
     brief: [
       'ระบบเมนต่อไว้ให้แล้ว มีลูกย่อยแบบเสียบ MCB 2 ตัว และ RCBO 1 ตัว รับไฟ L จากบัสบาร์ (ปรับพิกัดได้ · RCBO ต้องเดินสาย N จากบาร์ N เอง)',
       'ต่อเครื่องทำน้ำอุ่น 4500W และแอร์ 1200W แยกคนละวงจร',
-      'เลือกพิกัดเบรกเกอร์และขนาดสายให้ผ่าน Ib ≤ In ≤ Iz',
+      'เลือกพิกัดเบรกเกอร์และขนาดสายให้ผ่าน Ib ≤ In ≤ Iz (Ib คิดจากพิกัดเครื่อง: กำลังไฟ ÷ (220 × PF))',
       'สายไปเครื่องทำน้ำอุ่นยาว 25 m (กรอกความยาวที่แผง Properties) แรงดันตกต้องไม่เกิน 5%',
       'เครื่องทำน้ำอุ่นต้องมีเครื่องตัดไฟรั่ว ≤ 30 mA และทุกเครื่องต้องต่อสายดิน',
     ],
@@ -675,15 +675,26 @@ const CHECKS = {
     const { r } = runOK(doc);
     const fw = feederOf(doc, wh.id), fa = feederOf(doc, ac.id);
     const ocOf = (fs) => fs.filter((f) => DEFS[f.type].protect({ ...f, state: f.state }).oc);
-    const okCheck = (fs) => ocOf(fs).length > 0 && ocOf(fs).every((f) => r.comps[f.id]?.check?.ok === true);
+    // ตรวจ Ib จาก "พิกัดเครื่อง" (W ÷ (220 × PF)) ไม่ใช่กระแสที่ไหลจริงขณะแรงดันตก
+    // เพื่อไม่ให้สายยาว (แรงดันตกมาก กระแสจริงลดลง) ทำให้เบรกเกอร์เล็กเกินไปผ่านได้
+    const ratedIb = (c) => Number(c.props.W || 0) / (V_NOMINAL * (Number(c.props.PF) || 1));
+    const designIb = (f) => [wh, ac].filter((x) => (x === wh ? fw : fa).includes(f)).reduce((a, x) => a + ratedIb(x), 0);
+    const okCheck = (fs) => ocOf(fs).length > 0 && ocOf(fs).every((f) => {
+      const ch = r.comps[f.id]?.check;
+      return ch?.ok === true && designIb(f) <= ch.In && ch.In <= ch.Iz;
+    });
+    const hintOf = (load, fs, base) => {
+      const f = ocOf(fs).find((x) => r.comps[x.id]?.check?.ok === true && designIb(x) > r.comps[x.id].check.In);
+      return f ? `Ib ตามพิกัดเครื่อง ${load.props.W} W ≈ ${designIb(f).toFixed(1)} A มากกว่า In ${r.comps[f.id].check.In} A ของ ${f.label} · ตอนจ่ายไฟกระแสจริงอาจต่ำกว่านี้เพราะแรงดันตก แต่การออกแบบต้องคิดจากพิกัดเครื่อง` : base;
+    };
     const leak = runOK(doc, { [wh.id]: { state: { fault: 'leak' } } }).r;
     const cu = ofType(doc, 'consumer_unit')[0];
     const grounded = !!cu && [wh, ac].every((x) => isConnected(doc, key(x.id, 'G'), key(cu.id, 'G1')));
     return [
       item('น้ำอุ่นและแอร์ทำงานพร้อมกันได้ ไม่มีเบรกเกอร์ทริปหรือใช้งานเกินพิกัด', r.comps[wh.id].on && r.comps[ac.id].on && !r.events.length && !(r.overloads || []).length),
       item('น้ำอุ่นและแอร์แยกคนละวงจร', fw.length > 0 && fa.length > 0 && !fw.some((f) => fa.includes(f)), 'ต่อแต่ละเครื่องกับเบรกเกอร์ของตัวเอง'),
-      item('วงจรน้ำอุ่นผ่าน Ib ≤ In ≤ Iz', okCheck(fw), 'น้ำอุ่น 4500 W ≈ 20.5 A → เบรกเกอร์ 25 A กับสาย 4 mm² หรือ 32 A กับสาย 6 mm²'),
-      item('วงจรแอร์ผ่าน Ib ≤ In ≤ Iz', okCheck(fa), 'แอร์ 1200 W ≈ 6 A → เบรกเกอร์ 10–16 A กับสาย 2.5 mm²'),
+      item('วงจรน้ำอุ่นผ่าน Ib ≤ In ≤ Iz (Ib คิดจากพิกัดเครื่อง)', okCheck(fw), hintOf(wh, fw, 'น้ำอุ่น 4500 W ≈ 20.5 A → เบรกเกอร์ 25 A กับสาย 4 mm² หรือ 32 A กับสาย 6 mm²')),
+      item('วงจรแอร์ผ่าน Ib ≤ In ≤ Iz (Ib คิดจากพิกัดเครื่อง)', okCheck(fa), hintOf(ac, fa, 'แอร์ 1200 W ≈ 6 A → เบรกเกอร์ 10–16 A กับสาย 2.5 mm²')),
       item('แรงดันตกที่น้ำอุ่นและแอร์ไม่เกิน 5%', r.comps[wh.id].on && r.comps[ac.id].on && r.comps[wh.id].vdrop <= 5 && r.comps[ac.id].vdrop <= 5, 'ถ้าสายยาว ให้เพิ่มขนาดสาย'),
       item('น้ำอุ่นมีเครื่องตัดไฟรั่ว ≤ 30 mA (ทดสอบรั่วแล้วตัด)', leak.events.some((e) => e.cause === 'leak'), 'ใช้ RCBO 30 mA กับวงจรน้ำอุ่น และต่อสายดินที่เครื่อง'),
       item('เครื่องทั้งสองต่อสายดิน', grounded),
