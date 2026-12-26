@@ -6,7 +6,8 @@ import { renderBoard, renderOverlay, wirePoints } from './render.js';
 import { Editor } from './editor.js';
 import { gridSet, loadGrid, saveGrid, GRID_SIZES } from './gridset.js';
 import { buildPalette, renderProperties } from './panels.js';
-import { autosave, loadSaved, exportJSON, importJSON } from './storage.js';
+import { autosave, loadSaved, exportJSON, importJSON, downloadText } from './storage.js';
+import { isGradedMode, setStudent, cleanStudent, exportFileName, gradeDoc, sortResults, duplicateKeys, toCSV } from './results.js';
 import { MODES, newSandbox, setupMode, checkMode, modeById, lv9Upgrade, lv9Point, lv9AlreadyFound, lv9Fix, lv9Seed, LV9_SEED_MAX, lv9NextHint, LV9_CIRCUITS, LV9_HANDOVER, LV9_LEVELS, LV9_PARTS, lv9Level } from './levels.js';
 import { explainTester, explainVolt, explainOhm, TUT_STEPS, tutAdvance, tutNeed } from './lv9help.js';
 import { renderLoadSchedule } from './loadschedule.js';
@@ -587,7 +588,96 @@ $('#btn-new').addEventListener('click', () => {
   newSandbox(store); editor.cancel(); ui.mission = null; ui.motion.clear(); resetPV(); setPower(false, { quiet: true }); modeSel.value = 'sandbox'; refresh(); addLog('เริ่มกระดาน Sandbox ใหม่ (ยังไม่จ่ายไฟ)');
 });
 $('#btn-power').addEventListener('click', (e) => { e.currentTarget.blur(); setPower(!ui.powered); });
-$('#btn-export').addEventListener('click', () => { exportJSON(store); status('ดาวน์โหลดไฟล์ .json แล้ว'); });
+$('#btn-export').addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  if (isGradedMode(store.doc.mode)) { openSubmitDialog(); return; } // ด่าน 1–9: ถามชื่อ รหัส กลุ่มเรียน ก่อนส่งออก
+  exportJSON(store); status('ดาวน์โหลดไฟล์ .json แล้ว');
+});
+
+// ---------- ส่งงาน: กรอกชื่อผู้ส่งก่อนดาวน์โหลดไฟล์ (เฉพาะด่าน 1–9) ----------
+function openSubmitDialog() {
+  if ($('#submit-dlg')) return;
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const st = cleanStudent(store.doc.student);
+  const back = document.createElement('div');
+  back.id = 'submit-dlg'; back.className = 'modal-back';
+  back.innerHTML = `<form class="modal" role="dialog" aria-modal="true" aria-labelledby="submit-title">
+    <div class="modal-title" id="submit-title">ส่งงานให้อาจารย์ · ${esc(modeById(store.doc.mode).name)}</div>
+    <div class="note">ชื่อที่กรอกจะอยู่ในไฟล์งาน แล้วนำไฟล์ที่ดาวน์โหลดได้ส่งอาจารย์ตามช่องทางที่อาจารย์กำหนด · ถ้าเครื่องนี้มีชื่อคนก่อนค้างอยู่ ให้แก้เป็นชื่อของตัวเอง</div>
+    <label>ชื่อ-นามสกุล <input name="name" required maxlength="80" autocomplete="off" value="${esc(st.name)}"></label>
+    <label>รหัสนักศึกษา <input name="id" required maxlength="30" autocomplete="off" value="${esc(st.id)}"></label>
+    <label>กลุ่มเรียน (ไม่บังคับ) <input name="group" maxlength="30" autocomplete="off" value="${esc(st.group)}"></label>
+    <div class="btn-row"><button type="submit" class="btn primary">ดาวน์โหลดไฟล์ส่งงาน</button><button type="button" class="btn" data-x>ยกเลิก</button></div>
+  </form>`;
+  document.body.appendChild(back);
+  const form = back.querySelector('form');
+  const close = () => { back.remove(); document.removeEventListener('keydown', onEsc, true); };
+  const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onEsc, true);
+  back.addEventListener('pointerdown', (e) => { if (e.target === back) close(); });
+  back.querySelector('[data-x]').addEventListener('click', close);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const who = cleanStudent({ name: f.get('name'), id: f.get('id'), group: f.get('group') });
+    if (!who.name || !who.id) { status('กรอกชื่อและรหัสนักศึกษาก่อน', 'warn'); return; }
+    setStudent(store.doc, who);
+    const name = exportFileName(store.doc);
+    exportJSON(store, name);
+    close();
+    refresh({ solve: false });
+    addLog(`ส่งออกไฟล์ส่งงาน ${name}`);
+    status(`ดาวน์โหลด ${name} แล้ว — ส่งไฟล์นี้ให้อาจารย์`);
+  });
+  setTimeout(() => form.querySelector(st.name ? '[name=id]' : '[name=name]').focus(), 0);
+}
+
+// ---------- แท็บรวมผล (อาจารย์): ตรวจไฟล์ส่งงานทั้งห้องใหม่จากสาย ไม่แตะกระดานที่เปิดอยู่ ----------
+let gradeRows = [];
+const GRADE_MAX_BYTES = 5e6;
+function renderGrade() {
+  const el = $('#grade-view');
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const rows = sortResults(gradeRows), dup = duplicateKeys(rows);
+  const when = (iso) => { const d = new Date(iso); return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('th-TH', { hour12: false }) : '-'; };
+  const okN = rows.filter((r) => !r.error).length;
+  el.innerHTML = `<div class="grade-wrap">
+    <h3>รวมผลคะแนน (สำหรับอาจารย์)</h3>
+    <div class="phase-note">เลือกไฟล์ .json ที่นักศึกษาส่งมา เลือกหลายไฟล์พร้อมกันได้ และเพิ่มทีละชุดได้ · โปรแกรมตรวจคำตอบใหม่จากสายในแต่ละไฟล์ ไม่ใช้ผลที่นักศึกษาเห็นบนจอ · ไฟล์อ่านในเครื่องนี้เท่านั้น ไม่ส่งขึ้นอินเทอร์เน็ต · งานบนกระดานไม่เปลี่ยน
+      <br><b>ข้อจำกัด:</b> กันการลอกไฟล์เพื่อนแล้วเปลี่ยนชื่อไม่ได้ · เวลาส่งออกมาจากนาฬิกาเครื่องนักศึกษา · ด่าน 9 ข้อ "ชี้จุดเสียเจอครบ" และจำนวนชี้ผิด/คำใบ้ อ่านจากไฟล์ จึงแก้ไฟล์ได้ ส่วนข้ออื่นตรวจจากสายจริง · ตารางนี้ไม่บันทึก ปิดหน้าเว็บแล้วหาย ให้ดาวน์โหลด CSV เก็บไว้</div>
+    <div class="btn-row"><button class="btn primary" id="grade-pick">เลือกไฟล์ .json</button><button class="btn" id="grade-csv" ${rows.length ? '' : 'disabled'}>ดาวน์โหลด CSV (Excel)</button><button class="btn" id="grade-clear" ${rows.length ? '' : 'disabled'}>ล้างตาราง</button><input type="file" id="grade-files" accept=".json,application/json" multiple hidden></div>
+    ${rows.length ? `<div class="note">ทั้งหมด ${rows.length} ไฟล์ · ตรวจได้ ${okN} · ผ่านครบ ${rows.filter((r) => !r.error && r.total && r.pass === r.total).length}${dup.size ? ` · <b class="warn-txt2">มีรหัสเดียวกันส่งด่านเดียวกันซ้ำ ${dup.size} คน</b>` : ''}</div>
+    <table class="ls grade"><thead><tr><th>ชื่อ</th><th>รหัส</th><th>กลุ่ม</th><th>ด่าน</th><th>ผ่าน</th><th>ด่าน 9</th><th>ส่งออกเมื่อ</th><th>ไฟล์</th><th>รายละเอียด</th></tr></thead><tbody>
+    ${rows.map((r) => {
+      const l9 = r.lv9 ? `เลข ${esc(r.lv9.seed)} · ${esc(r.lv9.level)}<br>เจอ ${r.lv9.found}/${r.lv9.faults} · ชี้ผิด ${r.lv9.wrong} · คำใบ้ ${r.lv9.hints}` : '';
+      const full = !r.error && r.total && r.pass === r.total;
+      const d = dup.has(r.id + '|' + r.mode) ? ' <span class="tag-dup">ส่งซ้ำ</span>' : '';
+      return `<tr class="${r.error ? 'err' : full ? 'full' : ''}"><td>${esc(r.name) || '<span class="muted">ไม่ระบุชื่อ</span>'}</td><td>${esc(r.id) || '-'}${d}</td><td>${esc(r.group) || '-'}</td><td>${esc(r.modeName) || '-'}</td>
+        <td class="num">${r.error ? '-' : `<b>${r.pass}/${r.total}</b>`}</td><td>${l9}</td><td>${esc(when(r.exportedAt))}</td><td class="muted">${esc(r.file)}</td>
+        <td>${r.error ? `<span class="bad-txt">${esc(r.error)}</span>` : `<details><summary>${full ? 'ผ่านครบ' : `ไม่ผ่าน ${r.total - r.pass} ข้อ`}</summary><ol>${r.items.map((x) => `<li class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓' : '✗'} ${esc(x.text)}</li>`).join('')}</ol></details>`}</td></tr>`;
+    }).join('')}</tbody></table>` : '<div class="note">ยังไม่ได้เลือกไฟล์</div>'}
+  </div>`;
+  const inp = $('#grade-files');
+  $('#grade-pick').onclick = (e) => { e.currentTarget.blur(); inp.click(); };
+  inp.onchange = async () => {
+    const files = [...inp.files]; inp.value = '';
+    for (const f of files) {
+      if (f.size > GRADE_MAX_BYTES) { gradeRows.push({ file: f.name, name: '', id: '', group: '', mode: '', modeName: '', items: [], pass: 0, total: 0, exportedAt: '', lv9: null, error: 'ไฟล์ใหญ่เกิน 5 MB' }); continue; }
+      let raw = null;
+      try { raw = JSON.parse(await f.text()); } catch { gradeRows.push({ file: f.name, name: '', id: '', group: '', mode: '', modeName: '', items: [], pass: 0, total: 0, exportedAt: '', lv9: null, error: 'ไฟล์นี้ไม่ใช่ไฟล์ .json ของโปรแกรม' }); continue; }
+      gradeRows.push(gradeDoc(raw, f.name));
+    }
+    if (files.length) addLog(`รวมผล: ตรวจไฟล์ส่งงาน ${files.length} ไฟล์`);
+    renderGrade();
+  };
+  $('#grade-csv').onclick = (e) => {
+    e.currentTarget.blur();
+    const d = new Date(), st = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+    downloadText(toCSV(sortResults(gradeRows)), `electrisim-ผลคะแนน-${st}.csv`, 'text/csv;charset=utf-8');
+    status('ดาวน์โหลดไฟล์ CSV แล้ว — เปิดด้วย Excel ได้');
+  };
+  $('#grade-clear').onclick = (e) => { e.currentTarget.blur(); if (confirm('ล้างตารางรวมผล? (ไฟล์ของนักศึกษาไม่หาย)')) { gradeRows = []; renderGrade(); } };
+}
 $('#btn-import').addEventListener('click', () => $('#file-import').click());
 $('#file-import').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = '';
@@ -900,6 +990,8 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
   document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
   $('#board-wrap').hidden = tab !== 'board';
   $('#ls-view').hidden = tab !== 'ls';
+  $('#grade-view').hidden = tab !== 'grade';
+  if (tab === 'grade') renderGrade();
   refresh({ solve: false, save: false });
 }));
 

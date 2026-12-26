@@ -24,14 +24,18 @@ export function loadSaved() {
   } catch { return null; }
 }
 
-export function exportJSON(store) {
-  const data = JSON.stringify(store.doc, null, 2);
-  const blob = new Blob([data], { type: 'application/json' });
-  const a = document.createElement('a');
+export function exportJSON(store, fileName) {
   const d = new Date();
   const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+  downloadText(JSON.stringify(store.doc, null, 2), fileName || `electrisim-${stamp}.json`, 'application/json');
+}
+
+// ดาวน์โหลดข้อความเป็นไฟล์ (ใช้กับ .json และ CSV รวมผล)
+export function downloadText(text, fileName, type = 'text/plain') {
+  const blob = new Blob([text], { type });
+  const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `electrisim-${stamp}.json`;
+  a.download = fileName;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -65,5 +69,12 @@ export function validateDoc(d) {
   d.mode = String(d.mode || 'sandbox');
   // นาฬิกาจำลอง (ไม่บังคับ): ไฟล์เก่าไม่มี = 12:00
   if ('clock' in d && !(Number.isFinite(d.clock) && d.clock >= 0 && d.clock < 1440)) delete d.clock;
+  // ผู้ส่งงาน (ไม่บังคับ): ชื่อ รหัส กลุ่มเรียน เป็นข้อความสั้น ๆ เท่านั้น
+  if ('student' in d) {
+    const o = d.student && typeof d.student === 'object' ? d.student : {};
+    const t = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n);
+    d.student = { name: t(o.name, 80), id: t(o.id, 30), group: t(o.group, 30) };
+  }
+  if ('exportedAt' in d && typeof d.exportedAt !== 'string') delete d.exportedAt;
   return d;
 }
