@@ -898,7 +898,7 @@ function tutTouch(c, t, kind, lit) {
 function renderTutorial() {
   const box = $('#tut');
   const L = store.doc.mode === 'lv9' ? store.doc.lv9 : null;
-  if (!L?.tutorial || L.tutOff || tab !== 'board') { box.hidden = true; tutTarget.el = tutTarget.world = null; placeArrow(); return; }
+  if (!L?.tutorial || L.tutOff || tab !== 'board') { box.hidden = true; tutTarget.el = tutTarget.world = null; ui.tutMark = null; document.querySelectorAll('.tut-target').forEach((x) => x.classList.remove('tut-target')); placeArrow(); return; }
   const c = tutCtx();
   const i = tutAdvance(L.tutStep | 0, c);
   if (i !== (L.tutStep | 0)) { L.tutStep = i; autosave(store); }
